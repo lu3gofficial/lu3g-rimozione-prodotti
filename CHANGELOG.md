@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.6.2
+- Con più siti controllati insieme, il riquadro si aggiorna solo quando tutti i controlli sono finiti: la fine del primo non interrompe più gli altri.
+
 ## 0.6.1
 - Se un passo del controllo sta ancora finendo sul server (per esempio dopo un timeout della connessione), il pannello aspetta e continua da solo invece di fermarsi con "già in corso".
 

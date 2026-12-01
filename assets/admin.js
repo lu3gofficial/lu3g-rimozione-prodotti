@@ -5,6 +5,7 @@
 	var SLUG = 'lu3g-rimozione-prodotti';
 	var busy = 0; // lavori in corso (anteprima, cestino, verifica…): finché ci sono, si chiede prima di cambiare passo
 	var loading = false;
+	var pendingRefresh = false;
 
 	function root() {
 		return document.querySelector( '.wrap.lu3g-rp' );
@@ -23,6 +24,10 @@
 		busy = Math.max( 0, busy - 1 );
 		if ( 0 === busy ) {
 			window.removeEventListener( 'beforeunload', warn );
+			if ( pendingRefresh ) {
+				pendingRefresh = false;
+				setTimeout( refresh, 500 );
+			}
 		}
 	}
 
@@ -130,7 +135,12 @@
 		} );
 	}
 
+	// con un altro controllo ancora in corso (es. il secondo sito) si aggiorna solo quando finisce anche quello
 	function refresh() {
+		if ( busy > 0 ) {
+			pendingRefresh = true;
+			return;
+		}
 		load( window.location.href, null, 'replace' );
 	}
 

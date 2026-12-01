@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0
+- Bucket S3 condiviso tra più siti: export "Immagini da verificare" dal lavoro, nuova scheda "Verifica immagini" da usare sugli altri siti (cerca indirizzi e nomi di file in contenuti, campi personalizzati, opzioni, termini e WP Offload Media, senza modificare nulla) e caricamento degli esiti nel lavoro. Le immagini in uso altrove non vengono eliminate; l'eliminazione delle immagini resta bloccata finché ogni sito indicato non è verificato.
+- Il plugin si attiva anche senza WooCommerce (per la sola verifica delle immagini); in quel caso il pannello richiede `manage_options`.
+- Nuova grafica del pannello: testata, schede (Lavori, Verifica immagini, Guida), passi del lavoro, opzioni a scheda, caricamento file, barra di avanzamento.
+
 ## 0.1.1
 - Guida "Come funziona" nel pannello (LU3G → Rimozione prodotti): cosa fare prima di iniziare, i cinque passi (elenco, anteprima, redirect, cestino, eliminazione definitiva) e cosa fare se qualcosa si interrompe. Aperta finché non c'è nessun lavoro, poi richiudibile; link dalla pagina di ogni lavoro.
 

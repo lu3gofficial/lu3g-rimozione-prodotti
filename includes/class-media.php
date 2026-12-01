@@ -97,13 +97,18 @@ class LU3G_RP_Media {
 
 	/**
 	 * Elimina le immagini indicate se non servono più a nessuno.
-	 * @return array{deleted: array<int,string>, kept: array<int,string>} id => indirizzo del file (per il registro)
+	 * @param array<int,string> $protected immagini in uso su altri siti che condividono il bucket: id => sito
+	 * @return array{deleted: array<int,string>, kept: array<int,string>, shared: array<int,string>} id => indirizzo del file (per il registro)
 	 */
-	public static function delete_unused( array $attachment_ids, array $exclude_post_ids ): array {
-		$out = array( 'deleted' => array(), 'kept' => array() );
+	public static function delete_unused( array $attachment_ids, array $exclude_post_ids, array $protected = array() ): array {
+		$out = array( 'deleted' => array(), 'kept' => array(), 'shared' => array() );
 		foreach ( $attachment_ids as $aid ) {
 			$aid = (int) $aid;
 			if ( ! $aid || 'attachment' !== get_post_type( $aid ) ) {
+				continue;
+			}
+			if ( isset( $protected[ $aid ] ) ) {
+				$out['shared'][ $aid ] = $protected[ $aid ];
 				continue;
 			}
 			$url = (string) wp_get_attachment_url( $aid );

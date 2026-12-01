@@ -5,13 +5,15 @@
  * - lu3g_rp_jobs:      una riga per ogni file caricato (un "lavoro"), con impostazioni e stato.
  * - lu3g_rp_items:     una riga per ogni ID del file: dati letti in anteprima, redirect calcolato, esito.
  * - lu3g_rp_redirects: redirect serviti dal plugin stesso quando Rank Math non c'è o non si vuole usare.
+ * - lu3g_rp_shared:    esiti della verifica delle immagini fatta sugli altri siti che usano lo stesso bucket.
+ * - lu3g_rp_checks e lu3g_rp_check_items: verifiche fatte su questo sito per le immagini di un altro sito.
  */
 
 defined( 'ABSPATH' ) || exit;
 
 class LU3G_RP_DB {
 
-	const VERSION = '1';
+	const VERSION = '2';
 
 	public static function jobs(): string {
 		global $wpdb;
@@ -26,6 +28,21 @@ class LU3G_RP_DB {
 	public static function redirects(): string {
 		global $wpdb;
 		return $wpdb->prefix . 'lu3g_rp_redirects';
+	}
+
+	public static function shared(): string {
+		global $wpdb;
+		return $wpdb->prefix . 'lu3g_rp_shared';
+	}
+
+	public static function checks(): string {
+		global $wpdb;
+		return $wpdb->prefix . 'lu3g_rp_checks';
+	}
+
+	public static function check_items(): string {
+		global $wpdb;
+		return $wpdb->prefix . 'lu3g_rp_check_items';
 	}
 
 	public static function maybe_upgrade(): void {
@@ -90,6 +107,46 @@ class LU3G_RP_DB {
 			last_hit datetime NULL,
 			PRIMARY KEY  (id),
 			UNIQUE KEY path_hash (path_hash)
+		) $c;" );
+
+		dbDelta( 'CREATE TABLE ' . self::shared() . " (
+			id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+			job_id bigint(20) unsigned NOT NULL,
+			site varchar(190) NOT NULL DEFAULT '',
+			attachment_id bigint(20) unsigned NOT NULL,
+			in_use tinyint(1) unsigned NOT NULL DEFAULT 1,
+			match_type varchar(20) NOT NULL DEFAULT '',
+			detail varchar(500) NOT NULL DEFAULT '',
+			PRIMARY KEY  (id),
+			KEY job_site (job_id,site),
+			KEY job_attachment (job_id,attachment_id)
+		) $c;" );
+
+		dbDelta( 'CREATE TABLE ' . self::checks() . " (
+			id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+			created datetime NOT NULL,
+			updated datetime NOT NULL,
+			file_name varchar(255) NOT NULL DEFAULT '',
+			source_site varchar(255) NOT NULL DEFAULT '',
+			status varchar(20) NOT NULL DEFAULT 'scanning',
+			summary longtext NULL,
+			scan_pos varchar(255) NOT NULL DEFAULT '',
+			PRIMARY KEY  (id)
+		) $c;" );
+
+		dbDelta( 'CREATE TABLE ' . self::check_items() . " (
+			id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+			check_id bigint(20) unsigned NOT NULL,
+			attachment_id bigint(20) unsigned NOT NULL,
+			url varchar(1000) NOT NULL DEFAULT '',
+			akey varchar(500) NOT NULL DEFAULT '',
+			aname varchar(190) NOT NULL DEFAULT '',
+			found tinyint(1) unsigned NOT NULL DEFAULT 0,
+			match_type varchar(20) NOT NULL DEFAULT '',
+			where_found varchar(500) NOT NULL DEFAULT '',
+			PRIMARY KEY  (id),
+			KEY check_key (check_id,akey(180)),
+			KEY check_name (check_id,aname)
 		) $c;" );
 
 		update_option( 'lu3g_rp_db_version', self::VERSION, false );

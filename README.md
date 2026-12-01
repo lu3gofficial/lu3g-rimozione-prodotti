@@ -3,12 +3,14 @@
 Plugin WordPress per togliere in blocco migliaia di prodotti WooCommerce da un elenco di ID, limitando i danni SEO.
 Pensato per cataloghi grandi (migliaia di prodotti fuori produzione), utilizzabile su qualsiasi sito WooCommerce.
 
-**Versione:** 0.1.1 (01/12/2026). Guida "Come funziona" nel pannello. 0.1.0: prima versione, provata su un WordPress di prova con WooCommerce simulato:
+**Versione:** 0.2.0 (01/12/2026). Verifica delle immagini sugli altri siti che usano lo stesso bucket S3 e nuova grafica del pannello.
+Provata su un WordPress di prova con WooCommerce simulato:
 **va provata su una copia del sito vero prima di usarla in produzione.**
 
 ## Come si usa
 
-Pannello: **LU3G → Rimozione prodotti** (menu di LU3G Hub; senza Hub, voce "LU3G Rimozione Prodotti") (serve il permesso `manage_woocommerce`).
+Pannello: **LU3G → Rimozione prodotti** (menu di LU3G Hub; senza Hub, voce "LU3G Rimozione Prodotti") (serve il permesso `manage_woocommerce`; sui siti senza WooCommerce, usati solo per la verifica delle immagini, `manage_options`).
+Schede: **Lavori**, **Verifica immagini**, **Guida**.
 
 1. **Carica il file** (.xlsx o .csv). La colonna degli ID si trova da sola se l'intestazione è "ID"; altrimenti indica la lettera.
    Caricare il file non modifica niente.
@@ -41,6 +43,24 @@ cestino). Un'immagine condivisa tra più prodotti dell'elenco si elimina con l'u
 Le immagini restano allegati di WordPress anche quando i file sono su S3: si eliminano con `wp_delete_attachment()` e il plugin
 di offload (WP Offload Media, Media Cloud, …) toglie il file anche dal bucket. Il pannello dice se ha riconosciuto un plugin di
 offload. Se non lo riconosce, i file potrebbero restare nel bucket: "Scarica immagini eliminate (CSV)" dà l'elenco dei file.
+
+### Bucket condiviso con altri siti
+
+Se lo stesso bucket serve più siti, un'immagine di questo sito può essere usata anche da un altro (sito clonato, immagine
+incollata per indirizzo in una pagina, …): eliminandola, sparirebbe anche là. Con un plugin di offload riconosciuto il lavoro parte
+con "bucket condiviso" e **l'eliminazione delle immagini resta bloccata** finché ogni sito indicato non è stato verificato:
+
+1. nel lavoro, riquadro *Immagini sul bucket condiviso*: indica gli altri siti e scarica **Immagini da verificare (CSV)**
+   (ID allegato, indirizzo, chiave nel bucket);
+2. su ogni altro sito, con questo plugin installato da LU3G Hub (lì WooCommerce non serve): **Verifica immagini** → carica il file.
+   Solo letture, a blocchi: cerca indirizzi e nomi di file in `posts` (contenuti, guid), `postmeta` (Elementor, JetEngine, ACF,
+   gallerie, metadati degli allegati), `termmeta`, `options` (transient esclusi) e nella tabella `as3cf_items` di WP Offload Media.
+   Il confronto toglie misure (`-300x300`), `-scaled`, `-rotated` e la doppia estensione `.webp`; vale la chiave completa ma anche
+   solo il nome del file (nel dubbio si tiene). Scarica **l'esito (CSV)**;
+3. nel lavoro, **Carica esiti** (anche più file insieme). Le immagini "in uso" non vengono eliminate e il motivo finisce nella
+   colonna "messaggio". Se un esito non copre tutte le immagini del lavoro, il blocco resta.
+
+Se il bucket è usato solo da questo sito, basta sceglierlo nel riquadro.
 
 Filtro per escludere immagini (per esempio usate in pagine Elementor):
 ```php

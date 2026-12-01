@@ -1,18 +1,31 @@
-/* LU3G Rimozione Prodotti – passi a blocchi (anteprima, esecuzione, annullamento) */
+/* LU3G Rimozione Prodotti – passi a blocchi (anteprima, esecuzione, annullamento, verifica immagini) */
 ( function () {
 	'use strict';
-	var box = document.querySelector( '.lu3g-rp-job' );
+
+	// nome del file scelto nei riquadri di caricamento
+	document.querySelectorAll( '.lu3g-drop input[type=file]' ).forEach( function ( input ) {
+		input.addEventListener( 'change', function () {
+			var small = input.closest( '.lu3g-drop' ).querySelector( 'small' );
+			var names = Array.prototype.map.call( input.files, function ( f ) {
+				return f.name;
+			} );
+			small.textContent = names.length ? names.join( ', ' ) : small.getAttribute( 'data-default' );
+			input.closest( '.lu3g-drop' ).classList.toggle( 'has-file', names.length > 0 );
+		} );
+	} );
+
+	var box = document.querySelector( '.lu3g-rp-runner' );
 	if ( ! box || ! window.LU3G_RP ) {
 		return;
 	}
-	var job = box.getAttribute( 'data-job' );
-	var progress = box.querySelector( '.lu3g-rp-progress' );
-	var bar = progress.querySelector( 'progress' );
-	var num = progress.querySelector( '.lu3g-rp-progress__num' );
-	var title = progress.querySelector( '.lu3g-rp-progress__title' );
-	var log = progress.querySelector( '.lu3g-rp-log' );
+	var id = box.getAttribute( 'data-id' );
+	var progress = box.querySelector( '.lu3g-progress' );
+	var bar = progress.querySelector( '.lu3g-bar span' );
+	var num = progress.querySelector( '.lu3g-progress__num' );
+	var title = progress.querySelector( '.lu3g-progress__title' );
+	var log = progress.querySelector( '.lu3g-log' );
 	var running = false;
-	var titles = { analyze: 'Anteprima in corso', run: 'Rimozione in corso', undo: 'Ripristino in corso' };
+	var titles = { analyze: 'Anteprima in corso', run: 'Rimozione in corso', undo: 'Ripristino in corso', scan: 'Verifica in corso' };
 
 	function addLog( text, cls ) {
 		var li = document.createElement( 'li' );
@@ -27,7 +40,7 @@
 		var body = new FormData();
 		body.append( 'action', 'lu3g_rp_step' );
 		body.append( 'nonce', LU3G_RP.nonce );
-		body.append( 'job', job );
+		body.append( 'id', id );
 		body.append( 'step', step );
 		return fetch( LU3G_RP.ajax, { method: 'POST', credentials: 'same-origin', body: body } ).then( function ( r ) {
 			return r.json().catch( function () {
@@ -36,17 +49,23 @@
 		} );
 	}
 
+	function setBar( pct ) {
+		bar.style.width = Math.max( 0, Math.min( 100, pct ) ) + '%';
+	}
+
 	function start( step ) {
 		if ( running ) {
 			return;
 		}
 		running = true;
 		progress.hidden = false;
+		progress.classList.add( 'is-running' );
 		title.textContent = titles[ step ] || 'Lavoro in corso';
 		box.querySelectorAll( '[data-step]' ).forEach( function ( b ) {
 			b.disabled = true;
 		} );
 		window.addEventListener( 'beforeunload', warn );
+		progress.scrollIntoView( { behavior: 'smooth', block: 'center' } );
 		var total = null;
 		var retries = 0;
 
@@ -57,20 +76,27 @@
 				}
 				retries = 0;
 				var d = res.data;
-				if ( null === total ) {
-					total = Math.max( d.left + 1, 1 );
+				if ( 'number' === typeof d.pct ) {
+					setBar( d.pct );
+					num.textContent = d.pct + '%' + ( d.found ? ' · ' + d.found.toLocaleString( 'it-IT' ) + ' in uso' : '' );
+					if ( d.label ) {
+						title.textContent = titles[ step ] + ': ' + d.label;
+					}
+				} else {
+					if ( null === total ) {
+						total = Math.max( d.left + 1, 1 );
+					}
+					total = Math.max( total, d.left );
+					setBar( total ? Math.round( ( ( total - d.left ) / total ) * 100 ) : 100 );
+					num.textContent = d.left.toLocaleString( 'it-IT' ) + ' rimanenti';
 				}
-				total = Math.max( total, d.left );
-				var pct = total ? Math.round( ( ( total - d.left ) / total ) * 100 ) : 100;
-				bar.value = pct;
-				num.textContent = d.left.toLocaleString( 'it-IT' ) + ' rimanenti';
 				( d.log || [] ).forEach( function ( l ) {
 					addLog( l, 'is-error' );
 				} );
 				if ( d.left > 0 ) {
 					loop();
 				} else {
-					bar.value = 100;
+					setBar( 100 );
 					num.textContent = 'Fatto';
 					finish( true );
 				}
@@ -94,12 +120,16 @@
 
 	function finish( ok ) {
 		running = false;
+		progress.classList.remove( 'is-running' );
 		window.removeEventListener( 'beforeunload', warn );
 		if ( ok ) {
+			progress.classList.add( 'is-done' );
 			addLog( 'Completato. Aggiorno la pagina…' );
 			setTimeout( function () {
 				window.location.reload();
 			}, 800 );
+		} else {
+			progress.classList.add( 'is-failed' );
 		}
 	}
 
@@ -123,8 +153,11 @@
 		start( step );
 	} );
 
-	// anteprima: parte da sola
-	if ( 'analyzing' === box.getAttribute( 'data-status' ) ) {
+	// anteprima e verifica partono da sole
+	var status = box.getAttribute( 'data-status' );
+	if ( 'analyzing' === status ) {
 		start( 'analyze' );
+	} else if ( 'scanning' === status ) {
+		start( 'scan' );
 	}
 } )();

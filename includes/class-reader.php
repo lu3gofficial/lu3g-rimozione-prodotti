@@ -17,14 +17,7 @@ class LU3G_RP_Reader {
 	 * @return array{ids: array<int,int>, header: array, column: string, rows: int, skipped: int, dupes: int}|WP_Error ids: product_id => numero di riga
 	 */
 	public static function read( string $path, string $name, string $column = 'auto' ) {
-		$ext = strtolower( pathinfo( $name, PATHINFO_EXTENSION ) );
-		if ( 'xlsx' === $ext ) {
-			$rows = self::xlsx_rows( $path );
-		} elseif ( in_array( $ext, array( 'csv', 'txt' ), true ) ) {
-			$rows = self::csv_rows( $path );
-		} else {
-			return new WP_Error( 'lu3g_rp_ext', 'Formato non supportato: carica un file .xlsx o .csv.' );
-		}
+		$rows = self::rows( $path, $name );
 		if ( is_wp_error( $rows ) ) {
 			return $rows;
 		}
@@ -69,6 +62,18 @@ class LU3G_RP_Reader {
 			'skipped' => $skipped,
 			'dupes'   => $dupes,
 		);
+	}
+
+	/** Tutte le righe del file (CSV o primo foglio XLSX), come array di celle. */
+	public static function rows( string $path, string $name ) {
+		$ext = strtolower( pathinfo( $name, PATHINFO_EXTENSION ) );
+		if ( 'xlsx' === $ext ) {
+			return self::xlsx_rows( $path );
+		}
+		if ( in_array( $ext, array( 'csv', 'txt' ), true ) ) {
+			return self::csv_rows( $path );
+		}
+		return new WP_Error( 'lu3g_rp_ext', 'Formato non supportato: carica un file .xlsx o .csv.' );
 	}
 
 	private static function find_column( array $header, string $column ): ?int {

@@ -23,6 +23,8 @@ class LU3G_RP_Jobs {
 			'store'          => LU3G_RP_Redirects::rank_math_available() ? 'rankmath' : 'plugin',
 			'mode'           => 'trash',  // trash: cestino (reversibile) · delete: eliminazione definitiva
 			'delete_images'  => 1,
+			'bucket'         => LU3G_RP_Media::offload() ? 'shared' : 'not_shared', // shared: verifica sugli altri siti obbligatoria
+			'shared_sites'   => '',
 			'batch'          => 20,
 		);
 	}
@@ -84,6 +86,7 @@ class LU3G_RP_Jobs {
 	public static function delete_job( int $id ): void {
 		global $wpdb;
 		$wpdb->delete( LU3G_RP_DB::items(), array( 'job_id' => $id ), array( '%d' ) );
+		$wpdb->delete( LU3G_RP_DB::shared(), array( 'job_id' => $id ), array( '%d' ) );
 		$wpdb->delete( LU3G_RP_DB::jobs(), array( 'id' => $id ), array( '%d' ) );
 	}
 
@@ -366,6 +369,15 @@ class LU3G_RP_Jobs {
 			return array( 'error' => 'Il modulo Redirezioni di Rank Math non è attivo: attivalo o scegli "redirect gestiti dal plugin".' );
 		}
 
+		$with_images = 'delete' === $mode && ! empty( $s['delete_images'] );
+		if ( $with_images ) {
+			$gate = LU3G_RP_Shared::gate( $job );
+			if ( '' !== $gate ) {
+				return array( 'error' => $gate );
+			}
+		}
+		$protected = $with_images ? LU3G_RP_Shared::protected_ids( $job_id ) : array();
+
 		self::update( $job_id, array( 'status' => 'running' ) );
 		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$items} WHERE job_id = %d AND status IN ({$from}) ORDER BY id LIMIT %d", $job_id, $size ), ARRAY_A );
@@ -416,11 +428,18 @@ class LU3G_RP_Jobs {
 				}
 
 				// 3) immagini, solo con l'eliminazione definitiva
-				if ( $ok && 'delete' === $mode && ! empty( $s['delete_images'] ) && $images ) {
-					$res                    = LU3G_RP_Media::delete_unused( $images, $exclude );
+				if ( $ok && $with_images && $images ) {
+					$res                    = LU3G_RP_Media::delete_unused( $images, $exclude, $protected );
 					$data['images_deleted'] = wp_json_encode( $res['deleted'] );
 					if ( $res['kept'] ) {
 						$data['message'] = 'Immagini tenute perché usate altrove: ' . implode( ', ', array_keys( $res['kept'] ) );
+					}
+					if ( $res['shared'] ) {
+						$parts = array();
+						foreach ( $res['shared'] as $aid => $site ) {
+							$parts[] = $aid . ' (' . $site . ')';
+						}
+						$data['message'] = trim( $data['message'] . ' Immagini tenute perché usate su altri siti: ' . implode( ', ', $parts ) );
 					}
 				}
 			} catch ( \Throwable $e ) {

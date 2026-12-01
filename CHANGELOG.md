@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.2.1
+- Testata del pannello uguale a quella di LU3G Hub (logo LU3G, sfondo nero, carattere Manrope incluso nel plugin) e colori del pannello allineati allo stile LU3G.
+
 ## 0.2.0
 - Bucket S3 condiviso tra più siti: export "Immagini da verificare" dal lavoro, nuova scheda "Verifica immagini" da usare sugli altri siti (cerca indirizzi e nomi di file in contenuti, campi personalizzati, opzioni, termini e WP Offload Media, senza modificare nulla) e caricamento degli esiti nel lavoro. Le immagini in uso altrove non vengono eliminate; l'eliminazione delle immagini resta bloccata finché ogni sito indicato non è verificato.
 - Il plugin si attiva anche senza WooCommerce (per la sola verifica delle immagini); in quel caso il pannello richiede `manage_options`.

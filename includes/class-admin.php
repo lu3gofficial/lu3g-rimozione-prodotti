@@ -21,6 +21,7 @@ class LU3G_RP_Admin {
 		// priorità 20: il menu LU3G di LU3G Hub (priorità 10) esiste già
 		add_action( 'admin_menu', array( __CLASS__, 'menu' ), 20 );
 		add_action( 'admin_enqueue_scripts', array( __CLASS__, 'assets' ) );
+		add_filter( 'admin_body_class', array( __CLASS__, 'body_class' ) );
 		foreach ( array( 'upload', 'settings', 'delete_job', 'export', 'shared_settings', 'shared_import', 'check_upload', 'check_delete' ) as $a ) {
 			add_action( 'admin_post_lu3g_rp_' . $a, array( __CLASS__, 'handle_' . $a ) );
 		}
@@ -49,11 +50,18 @@ class LU3G_RP_Admin {
 		return $links;
 	}
 
+	public static function body_class( string $classes ): string {
+		$screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
+		return ( $screen && false !== strpos( (string) $screen->id, self::SLUG ) ) ? $classes . ' lu3g-rp-page' : $classes;
+	}
+
 	public static function assets( string $hook ): void {
 		if ( false === strpos( $hook, self::SLUG ) ) {
 			return;
 		}
 		wp_enqueue_style( 'lu3g-rp-admin', LU3G_RP_URL . 'assets/admin.css', array(), LU3G_RP_VERSION );
+		// stesso carattere di LU3G Hub (Manrope, incluso nel plugin: nessuna richiesta a servizi esterni)
+		wp_add_inline_style( 'lu3g-rp-admin', '@font-face{font-family:"LU3G Manrope";src:url(' . esc_url( LU3G_RP_URL . 'assets/fonts/manrope-latin-wght.woff2' ) . ') format("woff2");font-weight:200 800;font-display:swap}' );
 		wp_enqueue_script( 'lu3g-rp-admin', LU3G_RP_URL . 'assets/admin.js', array(), LU3G_RP_VERSION, true );
 		wp_localize_script(
 			'lu3g-rp-admin',
@@ -345,16 +353,20 @@ class LU3G_RP_Admin {
 		}
 	}
 
+	/** Testata come quella di LU3G Hub: logo LU3G, sfondo nero, bagliore che ruota. */
 	private static function hero( string $title, string $sub, string $back = '' ): void {
 		$offload = LU3G_RP_Media::offload();
+		$logo    = (string) file_get_contents( LU3G_RP_PATH . 'assets/lu3g-logo.svg' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- file locale del plugin
 		?>
 		<header class="lu3g-hero">
-			<div class="lu3g-hero__main">
+			<div class="lu3g-hero__glow" aria-hidden="true"></div>
+			<div class="lu3g-hero__brand">
 				<?php if ( $back ) : ?>
 					<a class="lu3g-hero__back" href="<?php echo esc_url( $back ); ?>" aria-label="Indietro"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M12.5 4.5 7 10l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
 				<?php endif; ?>
-				<div>
-					<p class="lu3g-hero__eyebrow"><span class="lu3g-hero__mark" aria-hidden="true"></span>LU3G · Rimozione prodotti</p>
+				<span class="lu3g-hero__logo" aria-hidden="true"><?php echo $logo; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- SVG del plugin ?></span>
+				<div class="lu3g-hero__text">
+					<p class="lu3g-hero__eyebrow">LU3G Agenzia Web · Rimozione prodotti</p>
 					<h2 class="lu3g-hero__title"><?php echo esc_html( $title ); ?></h2>
 					<p class="lu3g-hero__sub"><?php echo esc_html( $sub ); ?></p>
 				</div>

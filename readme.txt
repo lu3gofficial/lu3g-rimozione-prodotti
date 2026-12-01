@@ -2,7 +2,7 @@
 Contributors: lu3g
 Requires at least: 6.4
 Requires PHP: 7.4
-Stable tag: 0.2.0
+Stable tag: 0.2.1
 License: GPLv2 or later
 
 Rimozione massiva di prodotti WooCommerce da un elenco di ID (XLSX o CSV), con anteprima, export di sicurezza, cestino o eliminazione definitiva a blocchi, redirect 301/410 ed eliminazione delle immagini non più usate.
@@ -11,6 +11,9 @@ Rimozione massiva di prodotti WooCommerce da un elenco di ID (XLSX o CSV), con a
 Pannello in LU3G → Rimozione prodotti (menu di LU3G Hub). Vedi README.md.
 
 == Changelog ==
+= 0.2.1 =
+Testata e colori come LU3G Hub.
+
 = 0.2.0 =
 Verifica delle immagini sugli altri siti che condividono il bucket S3, attivazione anche senza WooCommerce, nuova grafica del pannello.
 

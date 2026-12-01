@@ -14,6 +14,30 @@
 		} );
 	} );
 
+	// domande che compaiono solo con una certa risposta (data-show-if="nome=valore")
+	function syncShow() {
+		document.querySelectorAll( '[data-show-if]' ).forEach( function ( el ) {
+			var rule = el.getAttribute( 'data-show-if' ).split( '=' );
+			var checked = document.querySelector( 'input[name="' + rule[0] + '"]:checked' );
+			el.hidden = ! checked || checked.value !== rule[1];
+		} );
+	}
+	document.addEventListener( 'change', function ( e ) {
+		if ( e.target.matches && e.target.matches( 'input[type=radio]' ) ) {
+			syncShow();
+		}
+	} );
+	syncShow();
+
+	// dopo lo scarico dell'elenco la pagina si aggiorna, così la verifica risulta fatta
+	document.querySelectorAll( '[data-reload]' ).forEach( function ( a ) {
+		a.addEventListener( 'click', function () {
+			setTimeout( function () {
+				window.location.reload();
+			}, 2500 );
+		} );
+	} );
+
 	var box = document.querySelector( '.lu3g-rp-runner' );
 	if ( ! box || ! window.LU3G_RP ) {
 		return;
@@ -25,7 +49,7 @@
 	var title = progress.querySelector( '.lu3g-progress__title' );
 	var log = progress.querySelector( '.lu3g-log' );
 	var running = false;
-	var titles = { analyze: 'Anteprima in corso', run: 'Rimozione in corso', undo: 'Ripristino in corso', scan: 'Verifica in corso' };
+	var titles = { analyze: 'Anteprima in corso', trash: 'Spostamento nel cestino', 'delete': 'Eliminazione definitiva', undo: 'Ripristino in corso', scan: 'Verifica in corso' };
 
 	function addLog( text, cls ) {
 		var li = document.createElement( 'li' );
@@ -133,13 +157,30 @@
 		}
 	}
 
-	var confirmInput = box.querySelector( '#lu3g-rp-confirm' );
-	var runBtn = box.querySelector( '[data-step="run"]' );
-	if ( confirmInput && runBtn ) {
-		confirmInput.addEventListener( 'input', function () {
-			runBtn.disabled = runBtn.hasAttribute( 'data-empty' ) || confirmInput.value.trim() !== confirmInput.getAttribute( 'data-word' );
+	// il pulsante di un passo si attiva solo con tutte le verifiche spuntate (e la parola di conferma, se c'è)
+	box.querySelectorAll( '.lu3g-go' ).forEach( function ( go ) {
+		var btn = go.querySelector( '[data-step]' );
+		var word = go.querySelector( '#lu3g-rp-confirm' );
+		function sync() {
+			var ok = ! btn.hasAttribute( 'data-empty' );
+			go.querySelectorAll( 'input[data-need]' ).forEach( function ( c ) {
+				ok = ok && c.checked;
+				c.closest( 'li' ).classList.toggle( 'is-ok', c.checked );
+			} );
+			if ( word ) {
+				ok = ok && word.value.trim() === word.getAttribute( 'data-word' );
+			}
+			btn.disabled = ! ok;
+		}
+		go.addEventListener( 'input', sync );
+		go.addEventListener( 'change', sync );
+		sync();
+	} );
+	box.querySelectorAll( '.lu3g-result input[data-need]' ).forEach( function ( c ) {
+		c.addEventListener( 'change', function () {
+			c.closest( 'li' ).classList.toggle( 'is-ok', c.checked );
 		} );
-	}
+	} );
 
 	box.addEventListener( 'click', function ( e ) {
 		var b = e.target.closest( '[data-step]' );
@@ -148,6 +189,9 @@
 		}
 		var step = b.getAttribute( 'data-step' );
 		if ( 'undo' === step && ! window.confirm( 'Ripristinare i prodotti dal cestino e togliere i redirect creati da questo lavoro?' ) ) {
+			return;
+		}
+		if ( 'delete' === step && ! window.confirm( 'Ultima conferma: eliminare definitivamente questi prodotti? Non si può annullare.' ) ) {
 			return;
 		}
 		start( step );

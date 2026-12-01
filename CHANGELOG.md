@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0
+- La pagina del lavoro diventa una procedura in cinque passi, una schermata per volta: Anteprima, Redirect, Immagini, Cestino, Eliminazione. Si apre da sola sul primo passo da fare.
+- Ogni azione ha le sue verifiche: quelle automatiche (elenco scaricato, redirect salvati, esiti degli altri siti) si spuntano da sole, quelle da fare a mano (backup, prova su copia, controllo del sito) vanno spuntate per attivare il pulsante.
+- L'eliminazione definitiva si fa solo dopo il cestino. Le domande sulle immagini sono semplificate (si eliminano? il bucket è condiviso? quali siti?).
+
 ## 0.2.2
 - Corretta una regola CSS che azzerava margini e spaziature di passi, etichette ed elenchi del pannello.
 - Passi del lavoro: un solo passo "adesso" alla volta. Riquadri dei numeri ridisegnati. Pulsante di scelta file in stile LU3G.

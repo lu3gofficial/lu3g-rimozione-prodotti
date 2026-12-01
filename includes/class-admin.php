@@ -145,8 +145,6 @@ class LU3G_RP_Admin {
 		$s['keep_urls']      = sanitize_textarea_field( (string) ( $p['keep_urls'] ?? '' ) );
 		$s['fallback']       = esc_url_raw( trim( (string) ( $p['fallback'] ?? '' ) ) );
 		$s['store']          = in_array( $p['store'] ?? '', array( 'rankmath', 'plugin', 'none' ), true ) ? $p['store'] : 'plugin';
-		$s['mode']           = 'delete' === ( $p['mode'] ?? '' ) ? 'delete' : 'trash';
-		$s['delete_images']  = empty( $p['delete_images'] ) ? 0 : 1;
 		$s['batch']          = max( 1, min( 200, absint( $p['batch'] ?? 20 ) ) );
 		$s['brand_tax']      = sanitize_key( (string) ( $p['brand_tax'] ?? '' ) );
 		$s['collection_tax'] = sanitize_key( (string) ( $p['collection_tax'] ?? '' ) );
@@ -154,7 +152,8 @@ class LU3G_RP_Admin {
 		if ( 'analyzing' !== $job['status'] ) {
 			LU3G_RP_Jobs::compute_redirects( $id );
 		}
-		self::back( array( 'job' => $id, 'msg' => 'saved' ) );
+		self::mark( $id, 'redirect_saved' );
+		self::back( array( 'job' => $id, 'step' => empty( $p['next'] ) ? 2 : 3, 'msg' => 'saved' ) );
 	}
 
 	public static function handle_delete_job(): void {
@@ -177,6 +176,9 @@ class LU3G_RP_Admin {
 		if ( 'check' === $kind ) {
 			LU3G_RP_Shared::export_check( absint( $_GET['check'] ?? 0 ) );
 		}
+		if ( 'items' === $kind ) {
+			self::mark( absint( $_GET['job'] ?? 0 ), 'downloaded' );
+		}
 		LU3G_RP_Jobs::export_csv( absint( $_GET['job'] ?? 0 ), $kind );
 	}
 
@@ -189,11 +191,27 @@ class LU3G_RP_Admin {
 		if ( ! $job || in_array( $job['status'], array( 'running', 'done' ), true ) ) {
 			self::back( array( 'job' => $id ) );
 		}
-		$s                 = $job['settings'];
-		$s['bucket']       = 'not_shared' === ( $_POST['bucket'] ?? '' ) ? 'not_shared' : 'shared';
-		$s['shared_sites'] = implode( "\n", LU3G_RP_Shared::sites( sanitize_textarea_field( wp_unslash( (string) ( $_POST['shared_sites'] ?? '' ) ) ) ) );
+		$s                  = $job['settings'];
+		$s['delete_images'] = '0' === ( $_POST['delete_images'] ?? '1' ) ? 0 : 1;
+		if ( isset( $_POST['bucket'] ) ) {
+			$s['bucket'] = 'not_shared' === $_POST['bucket'] ? 'not_shared' : 'shared';
+		}
+		if ( isset( $_POST['shared_sites'] ) ) {
+			$s['shared_sites'] = implode( "\n", LU3G_RP_Shared::sites( sanitize_textarea_field( wp_unslash( (string) $_POST['shared_sites'] ) ) ) );
+		}
 		LU3G_RP_Jobs::update( $id, array( 'settings' => $s ) );
-		self::back( array( 'job' => $id, 'msg' => 'shared_saved' ) );
+		self::mark( $id, 'images_saved' );
+		self::back( array( 'job' => $id, 'step' => 3, 'msg' => 'shared_saved' ) );
+	}
+
+	/** Segna nel riepilogo del lavoro un passo fatto (per le verifiche automatiche). */
+	private static function mark( int $id, string $key ): void {
+		$job = LU3G_RP_Jobs::get( $id );
+		if ( $job ) {
+			$sum         = $job['summary'];
+			$sum[ $key ] = current_time( 'mysql' );
+			LU3G_RP_Jobs::update( $id, array( 'summary' => $sum ) );
+		}
 	}
 
 	public static function handle_shared_import(): void {
@@ -219,13 +237,13 @@ class LU3G_RP_Admin {
 			}
 		}
 		if ( $errs ) {
-			self::fail( implode( ' · ', $errs ), array( 'job' => $id ) );
+			self::fail( implode( ' · ', $errs ), array( 'job' => $id, 'step' => 3 ) );
 		}
 		if ( ! $done ) {
-			self::back( array( 'job' => $id, 'msg' => 'upload' ) );
+			self::back( array( 'job' => $id, 'step' => 3, 'msg' => 'upload' ) );
 		}
 		set_transient( 'lu3g_rp_info_' . get_current_user_id(), 'Esito caricato: ' . implode( ', ', $done ) . '.', 300 );
-		self::back( array( 'job' => $id, 'msg' => 'info' ) );
+		self::back( array( 'job' => $id, 'step' => 3, 'msg' => 'info' ) );
 	}
 
 	public static function handle_check_upload(): void {
@@ -267,7 +285,16 @@ class LU3G_RP_Admin {
 			}
 			if ( 'analyze' === $step ) {
 				$res = LU3G_RP_Jobs::analyze_batch( $id );
-			} elseif ( 'run' === $step ) {
+			} elseif ( 'trash' === $step || 'delete' === $step ) {
+				$counts = LU3G_RP_Jobs::counts( $id );
+				if ( 'delete' === $step && empty( $counts['trashed'] ) && empty( $counts['deleted'] ) ) {
+					wp_send_json_error( array( 'error' => 'Prima sposta i prodotti nel cestino e controlla il sito.' ) );
+				}
+				if ( $job['settings']['mode'] !== $step ) {
+					$s         = $job['settings'];
+					$s['mode'] = $step;
+					LU3G_RP_Jobs::update( $id, array( 'settings' => $s ) );
+				}
 				$res = LU3G_RP_Jobs::run_batch( $id );
 			} elseif ( 'undo' === $step ) {
 				if ( 'delete' === $job['settings']['mode'] && 'done' === $job['status'] ) {
@@ -333,8 +360,8 @@ class LU3G_RP_Admin {
 	private static function notices(): void {
 		$msg = sanitize_key( (string) ( $_GET['msg'] ?? '' ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 		$map = array(
-			'saved'        => array( 'success', 'Impostazioni salvate e redirect ricalcolati.' ),
-			'shared_saved' => array( 'success', 'Impostazioni del bucket salvate.' ),
+			'saved'        => array( 'success', 'Redirect salvati.' ),
+			'shared_saved' => array( 'success', 'Scelte sulle immagini salvate.' ),
 			'upload'       => array( 'error', 'Caricamento non riuscito: riprova con un file .xlsx o .csv.' ),
 		);
 		if ( 'error' === $msg ) {
@@ -430,11 +457,11 @@ class LU3G_RP_Admin {
 				</form>
 			</section>
 			<section class="lu3g-card lu3g-card--soft">
-				<header class="lu3g-card__head"><div><h3>Come si procede</h3><p>Cinque passi, ognuno con il suo controllo.</p></div></header>
+				<header class="lu3g-card__head"><div><h3>Come si procede</h3><p>Il plugin ti guida in cinque passi, uno per schermata, con le verifiche da fare prima di ogni azione.</p></div></header>
 				<ol class="lu3g-mini-steps">
 					<li><span><b>Anteprima</b> dei prodotti, senza toccarli</span></li>
 					<li><span><b>Redirect</b> 410 o 301 verso la pagina più vicina</span></li>
-					<li><span><b>Verifica immagini</b> sugli altri siti del bucket</span></li>
+					<li><span><b>Immagini</b>: cosa eliminare, con verifica sugli altri siti del bucket</span></li>
 					<li><span><b>Cestino</b>, che si può annullare</span></li>
 					<li><span><b>Eliminazione definitiva</b>, con le immagini</span></li>
 				</ol>
@@ -460,37 +487,78 @@ class LU3G_RP_Admin {
 		<?php
 	}
 
-	/** Passi del lavoro, con lo stato di ognuno. */
-	private static function stepper( array $job, array $counts, string $gate ): void {
+	/* ---------------------------------------------------------------- Lavoro: procedura a passi */
+
+	/** Stato dei cinque passi del lavoro. */
+	private static function steps_state( array $job, array $counts ): array {
 		$s       = $job['settings'];
+		$sum     = $job['summary'];
 		$status  = (string) $job['status'];
 		$trashed = (int) ( $counts['trashed'] ?? 0 );
 		$deleted = (int) ( $counts['deleted'] ?? 0 );
 		$images  = ! empty( $s['delete_images'] );
-		$verified = ! $images || 'not_shared' === $s['bucket'] || '' === LU3G_RP_Shared::gate( array_merge( $job, array( 'settings' => array_merge( $s, array( 'mode' => 'delete' ) ) ) ) );
-		$steps    = array(
-			array( 'Anteprima', 'analyzing' === $status ? 'doing' : 'done' ),
-			array( 'Redirect', 'analyzing' === $status ? 'todo' : ( $trashed || $deleted || 'done' === $status ? 'done' : 'doing' ) ),
-			array( 'Verifica immagini', ! $images || 'not_shared' === $s['bucket'] ? 'skip' : ( $verified ? 'done' : 'todo' ) ),
-			array( 'Cestino', $trashed || $deleted || 'done' === $status ? 'done' : 'todo' ),
-			array( 'Eliminazione', 'done' === $status && 'delete' === $s['mode'] ? 'done' : 'todo' ),
+		$gate    = LU3G_RP_Shared::gate( array_merge( $job, array( 'settings' => array_merge( $s, array( 'mode' => 'delete' ) ) ) ) );
+		$c       = array(
+			'preview'    => 'analyzing' !== $status,
+			'downloaded' => ! empty( $sum['downloaded'] ),
+			'redirect'   => ! empty( $sum['redirect_saved'] ),
+			'images'     => ! $images || '' === $gate,
+			'trashed'    => $trashed > 0 || $deleted > 0 || 'done' === $status,
+			'done'       => 'done' === $status && 'delete' === $s['mode'],
+			'gate'       => $gate,
 		);
-		// un solo passo "adesso": il primo non ancora fatto
-		$now = false;
-		foreach ( $steps as $k => $st ) {
-			if ( ! $now && in_array( $st[1], array( 'doing', 'todo' ), true ) ) {
-				$steps[ $k ][1] = 'current';
-				$now            = true;
-			} elseif ( 'doing' === $st[1] ) {
-				$steps[ $k ][1] = 'todo';
-			}
-		}
+		$c['steps'] = array(
+			1 => array( 'Anteprima', 'Cosa verrà rimosso', $c['preview'] && $c['downloaded'] ),
+			2 => array( 'Redirect', 'Dove vanno gli indirizzi', $c['redirect'] ),
+			3 => array( 'Immagini', 'Cosa eliminare da S3', $c['images'] && ! empty( $sum['images_saved'] ) ),
+			4 => array( 'Cestino', 'Prova reversibile', $c['trashed'] ),
+			5 => array( 'Eliminazione', 'Definitiva', $c['done'] ),
+		);
+		return $c;
+	}
+
+	private static function stepper( int $id, array $state, int $current ): void {
 		echo '<ol class="lu3g-stepper">';
-		foreach ( $steps as $i => $st ) {
-			$label = array( 'done' => 'fatto', 'current' => 'adesso', 'todo' => 'da fare', 'skip' => 'non serve' )[ $st[1] ];
-			echo '<li class="is-' . esc_attr( $st[1] ) . '"><span class="lu3g-stepper__dot">' . ( 'done' === $st[1] ? '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>' : (int) ( $i + 1 ) ) . '</span><span class="lu3g-stepper__label">' . esc_html( $st[0] ) . '<small>' . esc_html( $label ) . '</small></span></li>'; // phpcs:ignore WordPress.Security.EscapeOutput
+		foreach ( $state['steps'] as $n => $st ) {
+			$cls = $n === $current ? 'is-current' : ( $st[2] ? 'is-done' : 'is-todo' );
+			$dot = $st[2] && $n !== $current ? '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>' : (string) $n;
+			printf(
+				'<li class="%1$s"><a href="%2$s"%3$s><span class="lu3g-stepper__dot">%4$s</span><span class="lu3g-stepper__label">%5$s<small>%6$s</small></span></a></li>',
+				esc_attr( $cls ),
+				esc_url( self::url( array( 'job' => $id, 'step' => $n ) ) ),
+				$n === $current ? ' aria-current="step"' : '',
+				$dot, // phpcs:ignore WordPress.Security.EscapeOutput -- SVG fisso o numero
+				esc_html( $st[0] ),
+				esc_html( $st[2] ? 'fatto' : $st[1] )
+			);
 		}
 		echo '</ol>';
+	}
+
+	/** Voce di verifica: automatica (✓/✗ dal plugin) o da spuntare. */
+	private static function check_item( string $label, ?bool $auto, string $hint = '' ): void {
+		if ( null === $auto ) {
+			echo '<li class="is-manual"><label><input type="checkbox" data-need> <span>' . esc_html( $label ) . ( $hint ? '<small>' . esc_html( $hint ) . '</small>' : '' ) . '</span></label></li>';
+			return;
+		}
+		echo '<li class="' . ( $auto ? 'is-ok' : 'is-ko' ) . '"><i aria-hidden="true"></i><span>' . esc_html( $label ) . ( $hint ? '<small>' . esc_html( $hint ) . '</small>' : '' ) . '</span></li>';
+	}
+
+	private static function nav( int $id, int $step, bool $can_next = true, string $next_label = 'Avanti' ): void {
+		echo '<div class="lu3g-nav">';
+		if ( $step > 1 ) {
+			echo '<a class="lu3g-btn lu3g-btn--ghost" href="' . esc_url( self::url( array( 'job' => $id, 'step' => $step - 1 ) ) ) . '">← Indietro</a>';
+		} else {
+			echo '<span></span>';
+		}
+		if ( $step < 5 ) {
+			if ( $can_next ) {
+				echo '<a class="lu3g-btn lu3g-btn--primary" href="' . esc_url( self::url( array( 'job' => $id, 'step' => $step + 1 ) ) ) . '">' . esc_html( $next_label ) . ' →</a>';
+			} else {
+				echo '<span class="lu3g-btn lu3g-btn--primary" aria-disabled="true">' . esc_html( $next_label ) . ' →</span>';
+			}
+		}
+		echo '</div>';
 	}
 
 	private static function page_job( array $job ): void {
@@ -498,63 +566,91 @@ class LU3G_RP_Admin {
 		$s      = $job['settings'];
 		$sum    = $job['summary'];
 		$counts = LU3G_RP_Jobs::counts( $id );
-		$st     = self::status_label( (string) $job['status'] );
-		$locked = in_array( $job['status'], array( 'running', 'done' ), true );
-		$gate   = LU3G_RP_Shared::gate( $job );
-
-		$n = function ( string $k ) use ( $counts ) {
+		$state  = self::steps_state( $job, $counts );
+		$n      = function ( string $k ) use ( $counts ) {
 			return (int) ( $counts[ $k ] ?? 0 );
 		};
+
+		$step = absint( $_GET['step'] ?? 0 ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		if ( $step < 1 || $step > 5 || 'analyzing' === $job['status'] ) {
+			$step = 'analyzing' === $job['status'] ? 1 : 5;
+			foreach ( $state['steps'] as $k => $st ) {
+				if ( ! $st[2] ) {
+					$step = $k;
+					break;
+				}
+			}
+		}
+		$locked = in_array( $job['status'], array( 'running', 'done' ), true );
 		?>
 		<div class="lu3g-rp-runner" data-step-target="job" data-id="<?php echo esc_attr( (string) $id ); ?>" data-status="<?php echo esc_attr( $job['status'] ); ?>">
 
-		<?php self::stepper( $job, $counts, $gate ); ?>
+		<?php self::stepper( $id, $state, $step ); ?>
 
-		<div class="lu3g-stats">
+		<div class="lu3g-stats lu3g-stats--compact">
 			<?php
 			self::stat( 'ID nel file', number_format_i18n( (int) ( $sum['total'] ?? 0 ) ), '', 'total' );
 			self::stat( 'Da rimuovere', number_format_i18n( $n( 'ready' ) ), 'accent', 'ready' );
-			self::stat( 'Non trovati o non prodotti', number_format_i18n( $n( 'missing' ) + $n( 'not_product' ) ), ( $n( 'missing' ) + $n( 'not_product' ) ) ? 'warn' : '', 'skip' );
-			self::stat( 'Cestino / eliminati', number_format_i18n( $n( 'trashed' ) ) . ' / ' . number_format_i18n( $n( 'deleted' ) ), 'info', 'done' );
+			self::stat( 'Non trovati', number_format_i18n( $n( 'missing' ) + $n( 'not_product' ) ), ( $n( 'missing' ) + $n( 'not_product' ) ) ? 'warn' : '', 'skip' );
+			self::stat( 'Nel cestino', number_format_i18n( $n( 'trashed' ) ), 'info', 'trashed' );
+			self::stat( 'Eliminati', number_format_i18n( $n( 'deleted' ) ), '', 'deleted' );
 			self::stat( 'Errori', number_format_i18n( $n( 'error' ) ), $n( 'error' ) ? 'danger' : '', 'error' );
 			?>
 		</div>
 
 		<?php self::progress_card(); ?>
 
-		<?php if ( 'analyzing' === $job['status'] ) : ?>
-			<section class="lu3g-card">
-				<header class="lu3g-card__head"><div><h3>Anteprima</h3><p>Legge ogni prodotto (indirizzo, brand, collezione, categoria, immagini) senza modificare nulla.</p></div><?php echo self::badge( $st[0], $st[1] ); // phpcs:ignore WordPress.Security.EscapeOutput ?></header>
-				<p>Letti <b><?php echo esc_html( number_format_i18n( (int) ( $sum['total'] ?? 0 ) ) ); ?></b> ID dalla colonna <b><?php echo esc_html( (string) ( $sum['column'] ?? '' ) ); ?></b><?php echo ! empty( $sum['dupes'] ) ? esc_html( ' (' . (int) $sum['dupes'] . ' duplicati ignorati)' ) : ''; ?><?php echo ! empty( $sum['skipped'] ) ? esc_html( ', ' . (int) $sum['skipped'] . ' righe senza un ID numerico ignorate' ) : ''; ?>.</p>
+		<?php
+		if ( 'analyzing' === $job['status'] ) {
+			?>
+			<section class="lu3g-card lu3g-step">
+				<header class="lu3g-step__head"><span class="lu3g-step__n">1</span><div><h3>Anteprima in corso</h3><p>Il plugin legge ogni prodotto (indirizzo, brand, collezione, categoria, immagini) senza modificare nulla. Lascia aperta la pagina.</p></div></header>
+				<p>Letti <b><?php echo esc_html( number_format_i18n( (int) ( $sum['total'] ?? 0 ) ) ); ?></b> ID dalla colonna <b><?php echo esc_html( (string) ( $sum['column'] ?? '' ) ); ?></b><?php echo ! empty( $sum['dupes'] ) ? esc_html( ' (' . (int) $sum['dupes'] . ' duplicati ignorati)' ) : ''; ?>.</p>
 				<button type="button" class="lu3g-btn lu3g-btn--primary" data-step="analyze">Avvia l'anteprima</button>
 			</section>
-		<?php else : ?>
+			<?php
+		} else {
+			$method = 'step_' . $step;
+			self::$method( $job, $state, $counts, $locked );
+		}
+		?>
 
+		<?php if ( ! in_array( $job['status'], array( 'running', 'trashed' ), true ) && ! $n( 'trashed' ) ) : ?>
+			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="lu3g-delete-row">
+				<?php wp_nonce_field( 'lu3g_rp_delete_job' ); ?>
+				<input type="hidden" name="action" value="lu3g_rp_delete_job">
+				<input type="hidden" name="job" value="<?php echo esc_attr( (string) $id ); ?>">
+				<button class="lu3g-textbtn">Togli questo lavoro dall'elenco</button>
+				<span class="lu3g-help">Toglie solo il registro del lavoro: non tocca prodotti né redirect.</span>
+			</form>
+		<?php endif; ?>
+		</div>
+		<?php
+	}
+
+	private static function step_head( int $n, string $title, string $text ): void {
+		echo '<header class="lu3g-step__head"><span class="lu3g-step__n">' . (int) $n . '</span><div><h3>' . esc_html( $title ) . '</h3><p>' . esc_html( $text ) . '</p></div></header>';
+	}
+
+	/** Passo 1: anteprima e backup dei dati. */
+	private static function step_1( array $job, array $state, array $counts, bool $locked ): void {
+		$id  = (int) $job['id'];
+		$sum = $job['summary'];
+		?>
+		<section class="lu3g-card lu3g-step">
+			<?php self::step_head( 1, 'Controlla cosa verrà rimosso', 'Niente è stato modificato. Guarda i numeri, le pagine che resteranno vuote e scarica l\'elenco completo: è il backup di indirizzi e dati dei prodotti.' ); ?>
 			<div class="lu3g-grid lu3g-grid--2">
-				<section class="lu3g-card">
-					<header class="lu3g-card__head"><div><h3>Riepilogo</h3><p>Cosa succede agli indirizzi dei prodotti.</p></div><?php echo self::badge( $st[0], $st[1] ); // phpcs:ignore WordPress.Security.EscapeOutput ?></header>
+				<div>
 					<div class="lu3g-kpis">
-						<div><strong><?php echo esc_html( number_format_i18n( (int) ( $sum['codes']['301'] ?? 0 ) ) ); ?></strong><span>Redirect 301</span><small>verso collezione, brand o categoria con prodotti</small></div>
-						<div><strong><?php echo esc_html( number_format_i18n( (int) ( $sum['codes']['410'] ?? 0 ) ) ); ?></strong><span>Codice 410</span><small>Google toglie la pagina dall'indice</small></div>
-						<div><strong><?php echo esc_html( number_format_i18n( (int) ( $sum['images'] ?? 0 ) ) ); ?></strong><span>Prodotti con immagini</span><small>immagine in evidenza, galleria, varianti</small></div>
+						<div><strong><?php echo esc_html( number_format_i18n( (int) ( $counts['ready'] ?? 0 ) + (int) ( $counts['trashed'] ?? 0 ) ) ); ?></strong><span>Prodotti da rimuovere</span></div>
+						<div><strong><?php echo esc_html( number_format_i18n( (int) ( $counts['missing'] ?? 0 ) + (int) ( $counts['not_product'] ?? 0 ) ) ); ?></strong><span>ID non trovati</span><small>restano fuori, nessun problema</small></div>
+						<div><strong><?php echo esc_html( number_format_i18n( (int) ( $sum['images'] ?? 0 ) ) ); ?></strong><span>Con immagini</span></div>
 					</div>
-					<?php if ( isset( $sum['keep_total'] ) ) : ?>
-						<p class="lu3g-note">Indirizzi con traffico: <b><?php echo (int) $sum['keep_matched']; ?></b> trovati nell'elenco su <?php echo (int) $sum['keep_total']; ?> indicati.</p>
-					<?php endif; ?>
-					<div class="lu3g-actions">
-						<a class="lu3g-btn" href="<?php echo esc_url( self::export_url( array( 'job' => $id, 'kind' => 'items' ) ) ); ?>"><?php self::icon( 'download' ); ?>Elenco completo</a>
-						<a class="lu3g-btn" href="<?php echo esc_url( self::export_url( array( 'job' => $id, 'kind' => 'redirect' ) ) ); ?>"><?php self::icon( 'download' ); ?>Redirect</a>
-						<?php if ( $n( 'deleted' ) ) : ?>
-							<a class="lu3g-btn" href="<?php echo esc_url( self::export_url( array( 'job' => $id, 'kind' => 'images' ) ) ); ?>"><?php self::icon( 'download' ); ?>Immagini eliminate</a>
-						<?php endif; ?>
-					</div>
-					<p class="lu3g-help">Scarica l'elenco completo <b>prima</b> di eseguire: dopo l'eliminazione definitiva indirizzi e dati dei prodotti non sono più recuperabili.</p>
-				</section>
-
-				<section class="lu3g-card">
-					<header class="lu3g-card__head"><div><h3>Pagine che restano vuote</h3><p>Da togliere a mano da menu e link: il plugin non le modifica.</p></div></header>
+					<a class="lu3g-btn <?php echo $state['downloaded'] ? '' : 'lu3g-btn--primary'; ?>" href="<?php echo esc_url( self::export_url( array( 'job' => $id, 'kind' => 'items' ) ) ); ?>" data-reload><?php self::icon( 'download' ); ?>Scarica l'elenco completo (CSV)</a>
+				</div>
+				<div>
 					<?php
-					foreach ( array( 'brand' => 'Brand', 'collection' => 'Collezioni' ) as $k => $label ) {
+					foreach ( array( 'brand' => 'Brand che restano senza prodotti', 'collection' => 'Collezioni che restano senza prodotti' ) as $k => $label ) {
 						$list = (array) ( $sum['empty'][ $k ] ?? array() );
 						echo '<h4 class="lu3g-h4">' . esc_html( $label ) . ' <span class="lu3g-count">' . count( $list ) . '</span></h4>';
 						if ( ! $list ) {
@@ -569,202 +665,291 @@ class LU3G_RP_Admin {
 						echo '</ul>';
 					}
 					?>
-				</section>
+					<p class="lu3g-help">Queste pagine vanno tolte a mano da menu e link: il plugin non le modifica.</p>
+				</div>
 			</div>
-
-			<section class="lu3g-card">
-				<header class="lu3g-card__head"><div><h3>Impostazioni</h3><p>Salvando, i redirect vengono ricalcolati.</p></div><?php echo $locked ? self::badge( 'Bloccate', 'grey' ) : ''; // phpcs:ignore WordPress.Security.EscapeOutput ?></header>
-				<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
-					<?php wp_nonce_field( 'lu3g_rp_settings' ); ?>
-					<input type="hidden" name="action" value="lu3g_rp_settings">
-					<input type="hidden" name="job" value="<?php echo esc_attr( (string) $id ); ?>">
-					<fieldset <?php disabled( $locked ); ?>>
-					<div class="lu3g-grid lu3g-grid--settings">
-						<div>
-							<p class="lu3g-label">Redirect</p>
-							<div class="lu3g-opts">
-								<?php
-								self::opt( 'redirect_mode', 'list', $s['redirect_mode'], '301 solo per gli indirizzi elencati', '410 per tutti gli altri. Consigliato.' );
-								self::opt( 'redirect_mode', 'all', $s['redirect_mode'], '301 per tutti', 'Verso la pagina più vicina: collezione, brand, categoria.' );
-								self::opt( 'redirect_mode', 'gone', $s['redirect_mode'], '410 per tutti', 'Nessun redirect: le pagine escono dall\'indice.' );
-								?>
-							</div>
-							<div class="lu3g-field">
-								<label for="keep_urls">Indirizzi con traffico o link esterni</label>
-								<textarea id="keep_urls" name="keep_urls" rows="5" class="lu3g-input code" placeholder="https://sito.it/prodotto/nome/&#10;/prodotto/altro/"><?php echo esc_textarea( (string) $s['keep_urls'] ); ?></textarea>
-								<span class="lu3g-help">Uno per riga, con o senza dominio, per esempio dall'export Pagine di Search Console.</span>
-							</div>
-							<div class="lu3g-field">
-								<label for="fallback">Destinazione di riserva dei 301</label>
-								<input type="url" id="fallback" name="fallback" value="<?php echo esc_attr( (string) $s['fallback'] ); ?>" class="lu3g-input" placeholder="vuoto = 410">
-								<span class="lu3g-help">Usata quando collezione, brand e categoria restano tutti vuoti.</span>
-							</div>
-						</div>
-						<div>
-							<p class="lu3g-label">Dove salvare i redirect</p>
-							<div class="lu3g-opts">
-								<?php
-								self::opt( 'store', 'rankmath', $s['store'], 'Rank Math → Redirezioni', 'Visibili e modificabili da Rank Math. Consigliato.', ! LU3G_RP_Redirects::rank_math_available() );
-								self::opt( 'store', 'plugin', $s['store'], 'Gestiti da questo plugin', 'Il plugin deve restare attivo.' );
-								self::opt( 'store', 'none', $s['store'], 'Nessun redirect', 'I prodotti risponderanno 404.' );
-								?>
-							</div>
-							<p class="lu3g-label">Rimozione</p>
-							<div class="lu3g-opts lu3g-opts--row">
-								<?php
-								self::opt( 'mode', 'trash', $s['mode'], 'Cestino', 'Si può annullare.' );
-								self::opt( 'mode', 'delete', $s['mode'], 'Definitiva', 'Non si può annullare.' );
-								?>
-							</div>
-							<label class="lu3g-switch"><input type="checkbox" name="delete_images" value="1" <?php checked( ! empty( $s['delete_images'] ) ); ?>><span class="lu3g-switch__ui" aria-hidden="true"></span><span>Con l'eliminazione definitiva elimina anche le immagini non usate altrove</span></label>
-							<div class="lu3g-field lu3g-field--inline">
-								<label for="batch">Prodotti per blocco</label>
-								<input type="number" id="batch" name="batch" min="1" max="200" value="<?php echo esc_attr( (string) $s['batch'] ); ?>" class="lu3g-input lu3g-input--s">
-								<span class="lu3g-help">Abbassalo se il server va in timeout.</span>
-							</div>
-							<details class="lu3g-more"><summary>Tassonomie</summary>
-								<div class="lu3g-field"><label for="brand_tax">Brand</label><input type="text" id="brand_tax" name="brand_tax" value="<?php echo esc_attr( (string) $s['brand_tax'] ); ?>" class="lu3g-input code"></div>
-								<div class="lu3g-field"><label for="collection_tax">Collezione</label><input type="text" id="collection_tax" name="collection_tax" value="<?php echo esc_attr( (string) $s['collection_tax'] ); ?>" class="lu3g-input code"></div>
-								<span class="lu3g-help">Cambiandole, rifai l'anteprima con un nuovo caricamento del file.</span>
-							</details>
-						</div>
-					</div>
-					<div class="lu3g-form-foot"><button class="lu3g-btn lu3g-btn--primary">Salva e ricalcola i redirect</button></div>
-					</fieldset>
-				</form>
-			</section>
-
-			<?php
-			if ( ! empty( $s['delete_images'] ) ) {
-				self::shared_card( $job, $locked );
-			}
-			?>
-
-			<section class="lu3g-card lu3g-card--danger">
-				<header class="lu3g-card__head"><div><h3>Esecuzione</h3><p>Per ogni prodotto il redirect si salva prima della rimozione; se non si salva, il prodotto resta dov'è.</p></div></header>
-				<?php if ( 'done' === $job['status'] ) : ?>
-					<p>Lavoro completato. Gli eventuali errori sono nell'elenco completo (colonna "messaggio").</p>
-				<?php else : ?>
-					<?php
-					$to_do   = 'delete' === $s['mode'] ? $n( 'ready' ) + $n( 'trashed' ) : $n( 'ready' );
-					$verb    = 'delete' === $s['mode'] ? 'eliminare definitivamente' : 'spostare nel cestino';
-					$word    = 'delete' === $s['mode'] ? 'ELIMINA' : 'CESTINO';
-					$blocked = 'delete' === $s['mode'] && '' !== $gate;
-					?>
-					<p class="lu3g-big">Stai per <b><?php echo esc_html( $verb ); ?></b> <b><?php echo esc_html( number_format_i18n( $to_do ) ); ?></b> prodotti<?php echo 'delete' === $s['mode'] && ! empty( $s['delete_images'] ) ? ' e le loro immagini non usate altrove' : ''; ?>.</p>
-					<?php if ( $blocked ) : ?>
-						<div class="lu3g-alert lu3g-alert--warn lu3g-alert--inline"><span class="lu3g-alert__icon" aria-hidden="true"></span><p><b>Eliminazione bloccata.</b> <?php echo esc_html( $gate ); ?> Vedi "Immagini sul bucket condiviso" qui sopra.</p></div>
-					<?php endif; ?>
-					<ul class="lu3g-checks">
-						<li>Backup completo del database fatto</li>
-						<li>Elenco completo scaricato</li>
-						<li>Provato prima su una copia del sito</li>
-					</ul>
-					<div class="lu3g-confirm">
-						<label for="lu3g-rp-confirm">Per confermare scrivi <code><?php echo esc_html( $word ); ?></code></label>
-						<input type="text" id="lu3g-rp-confirm" class="lu3g-input" autocomplete="off" data-word="<?php echo esc_attr( $word ); ?>" <?php disabled( $blocked ); ?>>
-						<button type="button" class="lu3g-btn lu3g-btn--danger" data-step="run" disabled <?php echo 0 === $to_do || $blocked ? 'data-empty' : ''; ?>><?php echo 'delete' === $s['mode'] ? 'Elimina definitivamente' : 'Sposta nel cestino'; ?></button>
-					</div>
-					<?php if ( $n( 'trashed' ) ) : ?>
-						<div class="lu3g-actions"><button type="button" class="lu3g-btn lu3g-btn--ghost" data-step="undo"><?php self::icon( 'undo' ); ?>Annulla: ripristina i prodotti e togli i redirect</button></div>
-					<?php endif; ?>
-					<?php if ( 'trashed' === $job['status'] ) : ?>
-						<p class="lu3g-help">I prodotti sono nel cestino. Per completare, scegli "Definitiva" nelle impostazioni, salva ed esegui: verranno eliminati anche dal cestino, con le immagini se l'opzione è attiva.</p>
-					<?php endif; ?>
-				<?php endif; ?>
-			</section>
-		<?php endif; ?>
-
-		<?php if ( ! in_array( $job['status'], array( 'running', 'trashed' ), true ) ) : ?>
-			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="lu3g-delete-row">
-				<?php wp_nonce_field( 'lu3g_rp_delete_job' ); ?>
-				<input type="hidden" name="action" value="lu3g_rp_delete_job">
-				<input type="hidden" name="job" value="<?php echo esc_attr( (string) $id ); ?>">
-				<button class="button-link button-link-delete">Togli questo lavoro dall'elenco</button>
-				<span class="lu3g-help">Toglie solo il registro del lavoro: non tocca prodotti né redirect.</span>
-			</form>
-		<?php endif; ?>
-		</div>
+			<ul class="lu3g-verify">
+				<?php
+				self::check_item( 'Anteprima completata', $state['preview'] );
+				self::check_item( 'Elenco completo scaricato', $state['downloaded'], 'Si spunta da solo quando scarichi il file.' );
+				?>
+			</ul>
+			<?php self::nav( $id, 1, $state['steps'][1][2] ); ?>
+		</section>
 		<?php
 	}
 
-	/** Riquadro "Immagini sul bucket condiviso" del lavoro. */
-	private static function shared_card( array $job, bool $locked ): void {
+	/** Passo 2: redirect. */
+	private static function step_2( array $job, array $state, array $counts, bool $locked ): void {
+		$id  = (int) $job['id'];
+		$s   = $job['settings'];
+		$sum = $job['summary'];
+		?>
+		<section class="lu3g-card lu3g-step">
+			<?php self::step_head( 2, 'Scegli cosa succede agli indirizzi', 'Per i prodotti eliminati Google consiglia il 410: la pagina esce dall\'indice. Per quelli che hanno ancora visite o link esterni conviene un 301 alla pagina più vicina.' ); ?>
+			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+				<?php wp_nonce_field( 'lu3g_rp_settings' ); ?>
+				<input type="hidden" name="action" value="lu3g_rp_settings">
+				<input type="hidden" name="job" value="<?php echo esc_attr( (string) $id ); ?>">
+				<fieldset <?php disabled( $locked ); ?>>
+				<div class="lu3g-grid lu3g-grid--settings">
+					<div>
+						<p class="lu3g-label">Redirect</p>
+						<div class="lu3g-opts">
+							<?php
+							self::opt( 'redirect_mode', 'list', $s['redirect_mode'], '301 solo per gli indirizzi con traffico', '410 per tutti gli altri. Consigliato.' );
+							self::opt( 'redirect_mode', 'all', $s['redirect_mode'], '301 per tutti', 'Verso collezione, brand o categoria.' );
+							self::opt( 'redirect_mode', 'gone', $s['redirect_mode'], '410 per tutti', 'Nessun redirect.' );
+							?>
+						</div>
+						<div class="lu3g-field">
+							<label for="keep_urls">Indirizzi con traffico o link esterni</label>
+							<textarea id="keep_urls" name="keep_urls" rows="5" class="lu3g-input code" placeholder="https://sito.it/prodotto/nome/&#10;/prodotto/altro/"><?php echo esc_textarea( (string) $s['keep_urls'] ); ?></textarea>
+							<span class="lu3g-help">Uno per riga, per esempio dall'export Pagine di Search Console. Se non li hai, lascia vuoto: saranno tutti 410.</span>
+						</div>
+					</div>
+					<div>
+						<p class="lu3g-label">Dove salvarli</p>
+						<div class="lu3g-opts">
+							<?php
+							self::opt( 'store', 'rankmath', $s['store'], 'Rank Math → Redirezioni', 'Visibili e modificabili da Rank Math. Consigliato.', ! LU3G_RP_Redirects::rank_math_available() );
+							self::opt( 'store', 'plugin', $s['store'], 'Gestiti da questo plugin', 'Il plugin deve restare attivo.' );
+							?>
+						</div>
+						<details class="lu3g-more"><summary>Opzioni avanzate</summary>
+							<div class="lu3g-field"><label for="fallback">Destinazione di riserva dei 301</label><input type="url" id="fallback" name="fallback" value="<?php echo esc_attr( (string) $s['fallback'] ); ?>" class="lu3g-input" placeholder="vuoto = 410"><span class="lu3g-help">Quando collezione, brand e categoria restano tutti vuoti.</span></div>
+							<div class="lu3g-field"><label><input type="radio" name="store" value="none" <?php checked( 'none', $s['store'] ); ?>> Nessun redirect (i prodotti risponderanno 404)</label></div>
+							<div class="lu3g-field lu3g-field--inline"><label for="batch">Prodotti per blocco</label><input type="number" id="batch" name="batch" min="1" max="200" value="<?php echo esc_attr( (string) $s['batch'] ); ?>" class="lu3g-input lu3g-input--s"><span class="lu3g-help">Abbassalo se il server va in timeout.</span></div>
+							<div class="lu3g-field"><label for="brand_tax">Tassonomia dei brand</label><input type="text" id="brand_tax" name="brand_tax" value="<?php echo esc_attr( (string) $s['brand_tax'] ); ?>" class="lu3g-input code"></div>
+							<div class="lu3g-field"><label for="collection_tax">Tassonomia delle collezioni</label><input type="text" id="collection_tax" name="collection_tax" value="<?php echo esc_attr( (string) $s['collection_tax'] ); ?>" class="lu3g-input code"></div>
+						</details>
+						<?php if ( ! empty( $sum['redirect_saved'] ) ) : ?>
+							<div class="lu3g-kpis lu3g-kpis--tight">
+								<div><strong><?php echo esc_html( number_format_i18n( (int) ( $sum['codes']['301'] ?? 0 ) ) ); ?></strong><span>Redirect 301</span></div>
+								<div><strong><?php echo esc_html( number_format_i18n( (int) ( $sum['codes']['410'] ?? 0 ) ) ); ?></strong><span>Codice 410</span></div>
+							</div>
+							<?php if ( isset( $sum['keep_total'] ) ) : ?>
+								<p class="lu3g-help">Indirizzi con traffico trovati nell'elenco: <?php echo (int) $sum['keep_matched']; ?> su <?php echo (int) $sum['keep_total']; ?>.</p>
+							<?php endif; ?>
+							<a class="lu3g-btn" href="<?php echo esc_url( self::export_url( array( 'job' => $id, 'kind' => 'redirect' ) ) ); ?>"><?php self::icon( 'download' ); ?>Scarica i redirect (CSV)</a>
+						<?php endif; ?>
+					</div>
+				</div>
+				<div class="lu3g-nav">
+					<a class="lu3g-btn lu3g-btn--ghost" href="<?php echo esc_url( self::url( array( 'job' => $id, 'step' => 1 ) ) ); ?>">← Indietro</a>
+					<button class="lu3g-btn lu3g-btn--primary" name="next" value="3"><?php echo $locked ? 'Bloccato' : 'Salva e vai avanti →'; ?></button>
+				</div>
+				</fieldset>
+			</form>
+		</section>
+		<?php
+	}
+
+	/** Passo 3: immagini e bucket condiviso. */
+	private static function step_3( array $job, array $state, array $counts, bool $locked ): void {
 		$id     = (int) $job['id'];
 		$s      = $job['settings'];
+		$images = ! empty( $s['delete_images'] );
 		$shared = 'not_shared' !== $s['bucket'];
-		$status = $shared ? LU3G_RP_Shared::status( $job ) : array();
-		$gate   = LU3G_RP_Shared::gate( array_merge( $job, array( 'settings' => array_merge( $s, array( 'mode' => 'delete' ) ) ) ) );
-		$images = count( LU3G_RP_Shared::job_images( $id ) );
+		$total  = count( LU3G_RP_Shared::job_images( $id ) );
+		$saved  = ! empty( $job['summary']['images_saved'] );
 		?>
-		<section class="lu3g-card" id="lu3g-rp-bucket">
-			<header class="lu3g-card__head"><div><h3>Immagini sul bucket condiviso</h3><p>Se il bucket S3 serve anche altri siti, un'immagine può essere usata là: eliminandola qui sparirebbe anche da loro.</p></div>
-				<?php echo '' === $gate ? self::badge( $shared ? 'Verificate' : 'Bucket non condiviso', 'green' ) : self::badge( 'Da verificare', 'amber' ); // phpcs:ignore WordPress.Security.EscapeOutput ?>
-			</header>
-
-			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="lu3g-shared-form">
+		<section class="lu3g-card lu3g-step">
+			<?php self::step_head( 3, 'Decidi cosa fare delle immagini', 'Con l\'eliminazione definitiva il plugin può eliminare anche le immagini dei prodotti, solo se nessun altro contenuto le usa. Con WP Offload Media vengono tolte anche da S3.' ); ?>
+			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
 				<?php wp_nonce_field( 'lu3g_rp_shared_settings' ); ?>
 				<input type="hidden" name="action" value="lu3g_rp_shared_settings">
 				<input type="hidden" name="job" value="<?php echo esc_attr( (string) $id ); ?>">
 				<fieldset <?php disabled( $locked ); ?>>
-				<div class="lu3g-grid lu3g-grid--settings">
-					<div class="lu3g-opts">
+				<div class="lu3g-qa">
+					<p class="lu3g-label">Elimino anche le immagini? <span class="lu3g-muted">(<?php echo esc_html( number_format_i18n( $total ) ); ?> immagini)</span></p>
+					<div class="lu3g-opts lu3g-opts--row">
 						<?php
-						self::opt( 'bucket', 'shared', $s['bucket'], 'Il bucket è condiviso con altri siti', 'Le immagini si eliminano solo dopo la verifica su ognuno.' );
-						self::opt( 'bucket', 'not_shared', $s['bucket'], 'Il bucket è usato solo da questo sito', 'Nessuna verifica: si elimina ciò che questo sito non usa.' );
+						self::opt( 'delete_images', '1', $images ? '1' : '0', 'Sì, quelle non usate altrove', 'Libera spazio su S3.' );
+						self::opt( 'delete_images', '0', $images ? '1' : '0', 'No, lasciale', 'Si eliminano solo i prodotti.' );
 						?>
 					</div>
-					<div class="lu3g-field">
-						<label for="shared_sites">Altri siti che usano lo stesso bucket</label>
-						<textarea id="shared_sites" name="shared_sites" rows="3" class="lu3g-input code" placeholder="altrosito.it&#10;terzosito.com"><?php echo esc_textarea( (string) $s['shared_sites'] ); ?></textarea>
-						<span class="lu3g-help">Un dominio per riga.</span>
+				</div>
+				<div class="lu3g-qa" data-show-if="delete_images=1">
+					<p class="lu3g-label">Il bucket S3 è usato anche da altri siti?</p>
+					<div class="lu3g-opts lu3g-opts--row">
+						<?php
+						self::opt( 'bucket', 'shared', $s['bucket'], 'Sì, è condiviso', 'Prima di eliminare, verifico gli altri siti.' );
+						self::opt( 'bucket', 'not_shared', $s['bucket'], 'No, solo questo sito', 'Nessuna verifica sugli altri siti.' );
+						?>
+					</div>
+					<div class="lu3g-field" data-show-if="bucket=shared">
+						<label for="shared_sites">Quali siti? Un dominio per riga</label>
+						<textarea id="shared_sites" name="shared_sites" rows="2" class="lu3g-input code" placeholder="altrosito.it&#10;terzosito.com"><?php echo esc_textarea( (string) $s['shared_sites'] ); ?></textarea>
 					</div>
 				</div>
-				<div class="lu3g-form-foot"><button class="lu3g-btn">Salva</button></div>
+				<div class="lu3g-form-foot"><button class="lu3g-btn <?php echo $saved ? '' : 'lu3g-btn--primary'; ?>">Salva le scelte</button></div>
 				</fieldset>
 			</form>
 
-			<?php if ( $shared ) : ?>
-				<ol class="lu3g-flow">
-					<li>
-						<span class="lu3g-flow__n">1</span>
-						<div><b>Scarica l'elenco delle immagini</b><p><?php echo esc_html( number_format_i18n( $images ) ); ?> immagini dei prodotti da rimuovere, con indirizzo e chiave nel bucket.</p>
-						<a class="lu3g-btn" href="<?php echo esc_url( self::export_url( array( 'job' => $id, 'kind' => 'shared' ) ) ); ?>"><?php self::icon( 'download' ); ?>Immagini da verificare (CSV)</a></div>
-					</li>
-					<li>
-						<span class="lu3g-flow__n">2</span>
-						<div><b>Verificale su ogni altro sito</b><p>Installa questo plugin da LU3G Hub anche lì (non serve WooCommerce), apri LU3G → Rimozione prodotti → <b>Verifica immagini</b> e carica il file. Cerca gli indirizzi in contenuti, Elementor, JetEngine, opzioni e WP Offload Media, senza modificare nulla. Alla fine scarica l'esito.</p></div>
-					</li>
-					<li>
-						<span class="lu3g-flow__n">3</span>
-						<div><b>Carica qui gli esiti</b><p>Le immagini in uso su un altro sito non vengono eliminate. Puoi caricare più file insieme.</p>
-						<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" enctype="multipart/form-data" class="lu3g-inline-upload">
-							<?php wp_nonce_field( 'lu3g_rp_shared_import' ); ?>
-							<input type="hidden" name="action" value="lu3g_rp_shared_import">
-							<input type="hidden" name="job" value="<?php echo esc_attr( (string) $id ); ?>">
-							<input type="file" name="lu3g_rp_results[]" accept=".csv,.xlsx" multiple required <?php disabled( 'done' === $job['status'] ); ?>>
-							<button class="lu3g-btn lu3g-btn--primary" <?php disabled( 'done' === $job['status'] ); ?>>Carica esiti</button>
-						</form></div>
-					</li>
-				</ol>
-
-				<?php if ( $status ) : ?>
-					<div class="lu3g-table-wrap"><table class="lu3g-table lu3g-table--compact"><thead><tr><th>Sito</th><th>Verificate</th><th class="num">In uso là</th><th>Esito caricato</th><th>Stato</th></tr></thead><tbody>
+			<?php if ( $saved && $images && $shared && LU3G_RP_Shared::sites( (string) $s['shared_sites'] ) ) : ?>
+				<div class="lu3g-sub">
+					<h4 class="lu3g-h4">Verifica sugli altri siti</h4>
+					<ol class="lu3g-flow">
+						<li>
+							<span class="lu3g-flow__n">a</span>
+							<div><b>Scarica l'elenco delle immagini</b>
+							<a class="lu3g-btn" href="<?php echo esc_url( self::export_url( array( 'job' => $id, 'kind' => 'shared' ) ) ); ?>"><?php self::icon( 'download' ); ?>Immagini da verificare (CSV)</a></div>
+						</li>
+						<li>
+							<span class="lu3g-flow__n">b</span>
+							<div><b>Su ogni altro sito</b><p>Installa questo plugin da LU3G Hub (lì non serve WooCommerce), apri <b>Verifica immagini</b>, carica il file e alla fine scarica l'esito. Non modifica nulla.</p></div>
+						</li>
+						<li>
+							<span class="lu3g-flow__n">c</span>
+							<div><b>Carica qui gli esiti</b>
+							<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" enctype="multipart/form-data" class="lu3g-inline-upload">
+								<?php wp_nonce_field( 'lu3g_rp_shared_import' ); ?>
+								<input type="hidden" name="action" value="lu3g_rp_shared_import">
+								<input type="hidden" name="job" value="<?php echo esc_attr( (string) $id ); ?>">
+								<input type="file" name="lu3g_rp_results[]" accept=".csv,.xlsx" multiple required <?php disabled( 'done' === $job['status'] ); ?>>
+								<button class="lu3g-btn lu3g-btn--primary" <?php disabled( 'done' === $job['status'] ); ?>>Carica esiti</button>
+							</form></div>
+						</li>
+					</ol>
+					<ul class="lu3g-verify">
+						<?php
+						foreach ( LU3G_RP_Shared::status( $job ) as $site => $st ) {
+							$ok = $st['verified'] >= $st['total'];
+							self::check_item(
+								$site,
+								$ok,
+								$ok ? sprintf( '%1$s immagini verificate, %2$s in uso là: non verranno eliminate.', number_format_i18n( $st['verified'] ), number_format_i18n( $st['in_use'] ) ) : ( $st['date'] ? sprintf( 'Esito incompleto: %1$s di %2$s immagini.', number_format_i18n( $st['verified'] ), number_format_i18n( $st['total'] ) ) : 'Esito non ancora caricato.' )
+							);
+						}
+						?>
+					</ul>
+				</div>
+			<?php else : ?>
+				<ul class="lu3g-verify">
 					<?php
-					foreach ( $status as $site => $st ) {
-						$ok  = $st['verified'] >= $st['total'];
-						$pct = $st['total'] ? (int) floor( $st['verified'] / $st['total'] * 100 ) : 100;
-						echo '<tr><td class="lu3g-strong">' . esc_html( $site ) . '</td><td><div class="lu3g-meter"><span style="width:' . (int) $pct . '%"></span></div><small>' . esc_html( number_format_i18n( $st['verified'] ) . ' / ' . number_format_i18n( $st['total'] ) ) . '</small></td><td class="num">' . esc_html( number_format_i18n( $st['in_use'] ) ) . '</td><td>' . ( $st['date'] ? esc_html( mysql2date( 'd/m/Y H:i', $st['date'] ) ) : '<span class="lu3g-muted">—</span>' ) . '</td><td>' . self::badge( $ok ? 'Verificato' : ( $st['date'] ? 'Incompleto' : 'Da fare' ), $ok ? 'green' : 'amber' ) . '</td></tr>'; // phpcs:ignore WordPress.Security.EscapeOutput
+					self::check_item( 'Scelte salvate', $saved );
+					if ( $saved && $images && $shared ) {
+						self::check_item( 'Altri siti indicati', false, 'Scrivi i domini degli altri siti che usano il bucket e salva.' );
 					}
 					?>
-					</tbody></table></div>
-				<?php endif; ?>
-				<?php if ( '' !== $gate ) : ?>
-					<p class="lu3g-help lu3g-warn-text"><?php echo esc_html( $gate ); ?></p>
-				<?php endif; ?>
+				</ul>
 			<?php endif; ?>
+			<?php self::nav( $id, 3, $state['steps'][3][2], $state['steps'][3][2] ? 'Avanti' : 'Completa le verifiche per andare avanti' ); ?>
 		</section>
 		<?php
+	}
+
+	/** Passo 4: cestino. */
+	private static function step_4( array $job, array $state, array $counts, bool $locked ): void {
+		$id      = (int) $job['id'];
+		$ready   = (int) ( $counts['ready'] ?? 0 );
+		$trashed = (int) ( $counts['trashed'] ?? 0 );
+		$auto_ok = $state['steps'][1][2] && $state['steps'][2][2];
+		?>
+		<section class="lu3g-card lu3g-step">
+			<?php self::step_head( 4, 'Sposta i prodotti nel cestino', 'I prodotti spariscono dal sito e i redirect diventano attivi, ma si può tornare indietro con un clic. Serve per controllare che tutto funzioni prima di eliminare davvero.' ); ?>
+			<?php if ( $ready ) : ?>
+				<div class="lu3g-go">
+					<p class="lu3g-label">Prima di procedere</p>
+					<ul class="lu3g-verify">
+						<?php
+						self::check_item( 'Elenco completo scaricato (passo 1)', $state['steps'][1][2] );
+						self::check_item( 'Redirect salvati (passo 2)', $state['steps'][2][2] );
+						self::check_item( 'Ho fatto un backup completo del database', null );
+						self::check_item( 'Ho provato prima su una copia del sito', null, 'Consigliato soprattutto con migliaia di prodotti.' );
+						?>
+					</ul>
+					<button type="button" class="lu3g-btn lu3g-btn--danger" data-step="trash" disabled <?php echo $auto_ok ? '' : 'data-empty'; ?>>Sposta nel cestino <?php echo esc_html( number_format_i18n( $ready ) ); ?> prodotti</button>
+					<?php if ( ! $auto_ok ) : ?>
+						<p class="lu3g-help lu3g-warn-text">Completa prima i passi 1 e 2.</p>
+					<?php endif; ?>
+				</div>
+			<?php endif; ?>
+			<?php if ( $trashed ) : ?>
+				<div class="lu3g-result">
+					<p><b><?php echo esc_html( number_format_i18n( $trashed ) ); ?> prodotti sono nel cestino.</b> Ora controlla il sito:</p>
+					<ul class="lu3g-verify">
+						<?php
+						self::check_item( 'Apro qualche indirizzo eliminato e risponde come previsto (redirect o pagina non più disponibile)', null );
+						self::check_item( 'Categorie, brand e ricerca del sito funzionano', null );
+						?>
+					</ul>
+					<?php
+					$sample = self::sample_paths( $id );
+					if ( $sample ) {
+						echo '<p class="lu3g-help">Indirizzi da provare: ';
+						$links = array();
+						foreach ( $sample as $p ) {
+							$links[] = '<a href="' . esc_url( home_url( '/' . $p . '/' ) ) . '" target="_blank" rel="noopener">/' . esc_html( $p ) . '/</a>';
+						}
+						echo implode( ' · ', $links ) . '</p>'; // phpcs:ignore WordPress.Security.EscapeOutput
+					}
+					?>
+					<div class="lu3g-actions">
+						<button type="button" class="lu3g-btn lu3g-btn--ghost" data-step="undo"><?php self::icon( 'undo' ); ?>Qualcosa non va: ripristina tutto</button>
+					</div>
+				</div>
+			<?php endif; ?>
+			<?php self::nav( $id, 4, $state['steps'][4][2] ); ?>
+		</section>
+		<?php
+	}
+
+	/** Passo 5: eliminazione definitiva. */
+	private static function step_5( array $job, array $state, array $counts, bool $locked ): void {
+		$id      = (int) $job['id'];
+		$s       = $job['settings'];
+		$to_do   = (int) ( $counts['ready'] ?? 0 ) + (int) ( $counts['trashed'] ?? 0 );
+		$deleted = (int) ( $counts['deleted'] ?? 0 );
+		$images  = ! empty( $s['delete_images'] );
+		$auto_ok = $state['steps'][4][2] && $state['steps'][3][2] && (int) ( $counts['trashed'] ?? 0 ) > 0;
+		?>
+		<section class="lu3g-card lu3g-step lu3g-step--danger">
+			<?php self::step_head( 5, 'Elimina definitivamente', 'I prodotti nel cestino vengono eliminati per sempre' . ( $images ? ', con le immagini che nessuno usa più' : '' ) . '. Questo passo non si può annullare.' ); ?>
+			<?php if ( 'done' === $job['status'] ) : ?>
+				<div class="lu3g-result lu3g-result--ok">
+					<p><b>Lavoro completato.</b> <?php echo esc_html( number_format_i18n( $deleted ) ); ?> prodotti eliminati. Gli eventuali errori e le immagini tenute sono nella colonna "messaggio" dell'elenco completo.</p>
+					<div class="lu3g-actions">
+						<a class="lu3g-btn" href="<?php echo esc_url( self::export_url( array( 'job' => $id, 'kind' => 'items' ) ) ); ?>"><?php self::icon( 'download' ); ?>Elenco completo</a>
+						<a class="lu3g-btn" href="<?php echo esc_url( self::export_url( array( 'job' => $id, 'kind' => 'images' ) ) ); ?>"><?php self::icon( 'download' ); ?>Immagini eliminate</a>
+					</div>
+					<p class="lu3g-help">Nelle prossime settimane controlla in Search Console le pagine non trovate e il traffico organico.</p>
+				</div>
+			<?php elseif ( $to_do ) : ?>
+				<div class="lu3g-go">
+					<p class="lu3g-label">Prima di procedere</p>
+					<ul class="lu3g-verify">
+						<?php
+						self::check_item( 'Prodotti nel cestino e sito controllato (passo 4)', $state['steps'][4][2] && (int) ( $counts['trashed'] ?? 0 ) > 0 );
+						if ( $images ) {
+							self::check_item( 'Immagini verificate (passo 3)', $state['steps'][3][2], '' !== $state['gate'] ? $state['gate'] : '' );
+						}
+						self::check_item( 'Il backup del database è recente', null );
+						self::check_item( 'Ho controllato il sito con i prodotti nel cestino e va tutto bene', null );
+						?>
+					</ul>
+					<div class="lu3g-confirm">
+						<label for="lu3g-rp-confirm">Per confermare scrivi <code>ELIMINA</code></label>
+						<input type="text" id="lu3g-rp-confirm" class="lu3g-input" autocomplete="off" data-word="ELIMINA">
+						<button type="button" class="lu3g-btn lu3g-btn--danger" data-step="delete" disabled <?php echo $auto_ok ? '' : 'data-empty'; ?>>Elimina <?php echo esc_html( number_format_i18n( $to_do ) ); ?> prodotti per sempre</button>
+					</div>
+					<?php if ( ! $auto_ok ) : ?>
+						<p class="lu3g-help lu3g-warn-text">Completa prima i passi precedenti: prima il cestino, poi l'eliminazione.</p>
+					<?php endif; ?>
+				</div>
+			<?php else : ?>
+				<p class="lu3g-muted">Nessun prodotto da eliminare.</p>
+			<?php endif; ?>
+			<?php self::nav( $id, 5 ); ?>
+		</section>
+		<?php
+	}
+
+	/** Alcuni indirizzi del lavoro nel cestino, da aprire per controllo. */
+	private static function sample_paths( int $job_id ): array {
+		global $wpdb;
+		return (array) $wpdb->get_col( $wpdb->prepare( 'SELECT path FROM ' . LU3G_RP_DB::items() . " WHERE job_id = %d AND status = 'trashed' AND path <> '' ORDER BY redirect_code DESC, id LIMIT 4", $job_id ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 	}
 
 	/* ---------------------------------------------------------------- Verifica immagini (sull'altro sito) */
@@ -895,11 +1080,11 @@ class LU3G_RP_Admin {
 				</li>
 				<li>
 					<h4><?php esc_html_e( 'Sposta nel cestino', 'lu3g-rimozione-prodotti' ); ?></h4>
-					<p><?php esc_html_e( 'Primo giro consigliato: i prodotti vanno nel cestino e i redirect diventano attivi. Controlla il sito (qualche indirizzo eliminato, le categorie, la ricerca). Se qualcosa non va, "Annulla" rimette tutti i prodotti com\'erano e toglie i redirect creati.', 'lu3g-rimozione-prodotti' ); ?></p>
+					<p><?php esc_html_e( 'Si fa sempre prima dell\'eliminazione: i prodotti vanno nel cestino e i redirect diventano attivi. Controlla il sito (qualche indirizzo eliminato, le categorie, la ricerca). Se qualcosa non va, "Ripristina tutto" rimette tutti i prodotti com\'erano e toglie i redirect creati.', 'lu3g-rimozione-prodotti' ); ?></p>
 				</li>
 				<li>
 					<h4><?php esc_html_e( 'Elimina definitivamente', 'lu3g-rimozione-prodotti' ); ?></h4>
-					<p><?php esc_html_e( 'Quando è tutto a posto, scegli "Definitiva" nelle impostazioni, salva ed esegui. Con l\'opzione attiva vengono eliminate anche le immagini che nessun altro contenuto usa, né qui né sugli altri siti verificati. Se le immagini sono su S3 con un plugin di offload, vengono tolte anche dal bucket. Questo passo non si può annullare.', 'lu3g-rimozione-prodotti' ); ?></p>
+					<p><?php esc_html_e( 'Quando è tutto a posto, vai al passo 5, spunta le verifiche e scrivi ELIMINA. Se hai scelto di eliminare le immagini, vengono eliminate anche le immagini che nessun altro contenuto usa, né qui né sugli altri siti verificati. Se le immagini sono su S3 con un plugin di offload, vengono tolte anche dal bucket. Questo passo non si può annullare.', 'lu3g-rimozione-prodotti' ); ?></p>
 				</li>
 			</ol>
 			<div class="lu3g-faq">

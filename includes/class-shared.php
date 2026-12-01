@@ -52,8 +52,12 @@ class LU3G_RP_Shared {
 	/** Dominio senza www, per riconoscere un sito. */
 	public static function host( string $url ): string {
 		$url  = trim( $url );
-		$host = (string) wp_parse_url( preg_match( '#^https?://#i', $url ) ? $url : 'https://' . $url, PHP_URL_HOST );
-		return (string) preg_replace( '/^www\./', '', strtolower( $host ) );
+		$parts = wp_parse_url( preg_match( '#^https?://#i', $url ) ? $url : 'https://' . $url );
+		$host  = strtolower( (string) ( $parts['host'] ?? '' ) );
+		if ( '' !== $host && ! empty( $parts['port'] ) ) {
+			$host .= ':' . (int) $parts['port']; // porta solo per gli indirizzi di prova
+		}
+		return (string) preg_replace( '/^www\./', '', $host );
 	}
 
 	/** Siti indicati nelle impostazioni del lavoro (uno per riga). */
@@ -144,30 +148,40 @@ class LU3G_RP_Shared {
 		if ( isset( $col['sito'] ) && '' !== (string) ( $rows[1][ $col['sito'] ] ?? '' ) && self::host( (string) $rows[1][ $col['sito'] ] ) !== self::host( home_url() ) ) {
 			return new WP_Error( 'lu3g_rp_result', 'Questo esito riguarda le immagini di un altro sito (' . self::host( (string) $rows[1][ $col['sito'] ] ) . ').' );
 		}
-		$table = LU3G_RP_DB::shared();
-		$wpdb->delete( $table, array( 'job_id' => $job_id, 'site' => $site ) );
-		$n      = 0;
-		$in_use = 0;
-		$values = array();
-		$count  = count( $rows );
+		$list  = array();
+		$count = count( $rows );
 		for ( $i = 1; $i < $count; $i++ ) {
 			$r   = $rows[ $i ];
 			$aid = (int) ( $r[ $col['allegato_id'] ] ?? 0 );
 			if ( ! $aid ) {
 				continue;
 			}
-			$used = 'non_usata' === trim( (string) ( $r[ $col['esito'] ] ?? '' ) ) ? 0 : 1; // tutto ciò che non è "non_usata" si tiene
+			$list[] = array(
+				$aid,
+				'non_usata' === trim( (string) ( $r[ $col['esito'] ] ?? '' ) ) ? 0 : 1, // tutto ciò che non è "non_usata" si tiene
+				(string) ( isset( $col['corrispondenza'] ) ? ( $r[ $col['corrispondenza'] ] ?? '' ) : '' ),
+				(string) ( isset( $col['dove'] ) ? ( $r[ $col['dove'] ] ?? '' ) : '' ),
+			);
+		}
+		return self::save_result( $job_id, $site, $list, $name );
+	}
+
+	/**
+	 * Salva l'esito di un sito nel lavoro (sostituisce quello precedente dello stesso sito).
+	 * @param array $list righe [ allegato, in uso 0|1, corrispondenza, dove ]
+	 */
+	public static function save_result( int $job_id, string $site, array $list, string $label ): array {
+		global $wpdb;
+		$table = LU3G_RP_DB::shared();
+		$wpdb->delete( $table, array( 'job_id' => $job_id, 'site' => $site ) );
+		$n      = 0;
+		$in_use = 0;
+		$values = array();
+		foreach ( $list as $r ) {
+			$used = (int) $r[1] ? 1 : 0;
 			++$n;
 			$in_use  += $used;
-			$values[] = $wpdb->prepare(
-				'(%d,%s,%d,%d,%s,%s)',
-				$job_id,
-				$site,
-				$aid,
-				$used,
-				substr( (string) ( isset( $col['corrispondenza'] ) ? ( $r[ $col['corrispondenza'] ] ?? '' ) : '' ), 0, 20 ),
-				substr( (string) ( isset( $col['dove'] ) ? ( $r[ $col['dove'] ] ?? '' ) : '' ), 0, 500 )
-			);
+			$values[] = $wpdb->prepare( '(%d,%s,%d,%d,%s,%s)', $job_id, $site, (int) $r[0], $used, substr( (string) $r[2], 0, 20 ), substr( (string) $r[3], 0, 500 ) );
 			if ( count( $values ) >= 500 ) {
 				$wpdb->query( "INSERT INTO {$table} (job_id,site,attachment_id,in_use,match_type,detail) VALUES " . implode( ',', $values ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 				$values = array();
@@ -176,17 +190,29 @@ class LU3G_RP_Shared {
 		if ( $values ) {
 			$wpdb->query( "INSERT INTO {$table} (job_id,site,attachment_id,in_use,match_type,detail) VALUES " . implode( ',', $values ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 		}
-		$job                       = LU3G_RP_Jobs::get( $job_id );
-		$summary                   = $job['summary'];
+		$job                        = LU3G_RP_Jobs::get( $job_id );
+		$summary                    = $job['summary'];
 		$summary['shared'][ $site ] = array(
 			'date'   => current_time( 'mysql' ),
-			'file'   => $name,
+			'file'   => $label,
 			'rows'   => $n,
 			'in_use' => $in_use,
 		);
 		LU3G_RP_Jobs::update( $job_id, array( 'summary' => $summary ) );
 		return array( 'site' => $site, 'rows' => $n, 'in_use' => $in_use );
 	}
+
+	/** Immagini in uso su un sito, per l'elenco nel lavoro. */
+	public static function in_use_list( int $job_id, string $site, int $limit = 30 ): array {
+		global $wpdb;
+		$table = LU3G_RP_DB::shared();
+		$rows  = (array) $wpdb->get_results( $wpdb->prepare( "SELECT attachment_id, match_type, detail FROM {$table} WHERE job_id = %d AND site = %s AND in_use = 1 ORDER BY id LIMIT %d", $job_id, $site, $limit ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		foreach ( $rows as &$r ) {
+			$r['file'] = basename( (string) wp_get_attachment_url( (int) $r['attachment_id'] ) );
+		}
+		return $rows;
+	}
+
 
 	/**
 	 * Stato della verifica per ogni sito indicato.
@@ -268,7 +294,6 @@ class LU3G_RP_Shared {
 
 	/** Crea una verifica dal CSV "immagini da verificare" scaricato dall'altro sito. */
 	public static function create_check( string $path, string $name ) {
-		global $wpdb;
 		$rows = LU3G_RP_Reader::rows( $path, $name );
 		if ( is_wp_error( $rows ) ) {
 			return $rows;
@@ -279,6 +304,24 @@ class LU3G_RP_Shared {
 			return new WP_Error( 'lu3g_rp_check', 'Questo non è un file "immagini da verificare": servono le colonne allegato_id e url. Scaricalo dal lavoro sul sito che elimina i prodotti.' );
 		}
 		$source = (string) ( isset( $col['sito'] ) ? ( $rows[1][ $col['sito'] ] ?? '' ) : '' );
+		$items  = array();
+		$count  = count( $rows );
+		for ( $i = 1; $i < $count; $i++ ) {
+			$aid = (int) ( $rows[ $i ][ $col['allegato_id'] ] ?? 0 );
+			$url = trim( (string) ( $rows[ $i ][ $col['url'] ] ?? '' ) );
+			if ( $aid && '' !== $url ) {
+				$items[ $aid ] = $url;
+			}
+		}
+		return self::create_check_items( $items, $source, $name );
+	}
+
+	/**
+	 * Crea una verifica da un elenco allegato => indirizzo (dal file o dalla connessione diretta).
+	 * @return int|WP_Error
+	 */
+	public static function create_check_items( array $items, string $source, string $name ) {
+		global $wpdb;
 		if ( '' !== $source && self::host( $source ) === self::host( home_url() ) ) {
 			return new WP_Error( 'lu3g_rp_check', 'Questo elenco viene da questo stesso sito: la verifica va fatta sugli altri siti che usano lo stesso bucket.' );
 		}
@@ -296,15 +339,30 @@ class LU3G_RP_Shared {
 			)
 		);
 		$check_id = (int) $wpdb->insert_id;
-		$table    = LU3G_RP_DB::check_items();
-		$values   = array();
-		$n        = 0;
-		$count    = count( $rows );
-		for ( $i = 1; $i < $count; $i++ ) {
-			$r   = $rows[ $i ];
-			$url = trim( (string) ( $r[ $col['url'] ] ?? '' ) );
-			$aid = (int) ( $r[ $col['allegato_id'] ] ?? 0 );
-			if ( '' === $url || ! $aid ) {
+		$n        = self::add_check_items( $check_id, $items );
+		if ( ! $n && $items ) {
+			self::delete_check( $check_id );
+			return new WP_Error( 'lu3g_rp_check', 'Nell\'elenco non ci sono immagini.' );
+		}
+		// per la barra di avanzamento: ID massimo di ogni tabella
+		$max = array();
+		foreach ( self::sources() as $k => $src ) {
+			$max[ $k ] = 'files' === $k ? count( self::theme_files() ) : (int) $wpdb->get_var( "SELECT MAX({$src['id']}) FROM {$src['table']}" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		}
+		self::update_check( $check_id, array( 'summary' => array( 'total' => $n, 'max' => $max, 'found' => 0 ) ) );
+		return $check_id;
+	}
+
+	/** Aggiunge immagini a una verifica non ancora iniziata. @return int immagini aggiunte */
+	public static function add_check_items( int $check_id, array $items ): int {
+		global $wpdb;
+		$table  = LU3G_RP_DB::check_items();
+		$values = array();
+		$n      = 0;
+		foreach ( $items as $aid => $url ) {
+			$aid = (int) $aid;
+			$url = trim( (string) $url );
+			if ( ! $aid || '' === $url ) {
 				continue;
 			}
 			$key      = self::key( $url );
@@ -318,17 +376,30 @@ class LU3G_RP_Shared {
 		if ( $values ) {
 			$wpdb->query( "INSERT INTO {$table} (check_id,attachment_id,url,akey,aname) VALUES " . implode( ',', $values ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 		}
-		if ( ! $n ) {
-			self::delete_check( $check_id );
-			return new WP_Error( 'lu3g_rp_check', 'Nel file non ci sono immagini.' );
+		$check = self::get_check( $check_id );
+		if ( $check && $n ) {
+			$summary          = $check['summary'];
+			$summary['total'] = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$table} WHERE check_id = %d", $check_id ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			self::update_check( $check_id, array( 'summary' => $summary ) );
 		}
-		// per la barra di avanzamento: ID massimo di ogni tabella
-		$max = array();
-		foreach ( self::sources() as $k => $src ) {
-			$max[ $k ] = (int) $wpdb->get_var( "SELECT MAX({$src['id']}) FROM {$src['table']}" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-		}
-		self::update_check( $check_id, array( 'summary' => array( 'total' => $n, 'max' => $max, 'found' => 0 ) ) );
-		return $check_id;
+		return $n;
+	}
+
+	/** Esito di una verifica come righe (per la connessione diretta). */
+	public static function check_rows( int $check_id ): array {
+		global $wpdb;
+		$table = LU3G_RP_DB::check_items();
+		$out   = array();
+		$last  = 0;
+		do {
+			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			$rows = $wpdb->get_results( $wpdb->prepare( "SELECT id, attachment_id, found, match_type, where_found FROM {$table} WHERE check_id = %d AND id > %d ORDER BY id LIMIT 5000", $check_id, $last ), ARRAY_A );
+			foreach ( (array) $rows as $r ) {
+				$last  = (int) $r['id'];
+				$out[] = array( (int) $r['attachment_id'], (int) $r['found'], (string) $r['match_type'], (string) $r['where_found'] );
+			}
+		} while ( $rows );
+		return $out;
 	}
 
 	private static function update_check( int $id, array $fields ): void {
@@ -384,6 +455,22 @@ class LU3G_RP_Shared {
 				'limit' => 100,
 			),
 		);
+		$src['terms'] = array(
+			'label' => 'descrizioni di categorie e brand',
+			'table' => $wpdb->term_taxonomy,
+			'id'    => 'term_taxonomy_id',
+			'cols'  => 'term_taxonomy_id, taxonomy, description',
+			'where' => $like( 'description' ),
+			'limit' => 500,
+		);
+		$src['comments'] = array(
+			'label' => 'commenti e recensioni',
+			'table' => $wpdb->comments,
+			'id'    => 'comment_ID',
+			'cols'  => 'comment_ID, comment_post_ID, comment_content',
+			'where' => $like( 'comment_content' ),
+			'limit' => 500,
+		);
 		$as3 = $wpdb->prefix . 'as3cf_items';
 		if ( $as3 === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $as3 ) ) ) ) {
 			$src['as3cf'] = array(
@@ -395,7 +482,40 @@ class LU3G_RP_Shared {
 				'limit' => 1000,
 			);
 		}
+		// file del tema attivo e del tema genitore (immagini scritte in CSS, template, JSON)
+		$src['files'] = array(
+			'label' => 'file del tema',
+			'table' => '',
+			'id'    => '',
+			'limit' => 150,
+		);
 		return $src;
+	}
+
+	/** File di testo del tema attivo (e del genitore), al massimo 4000 file da 2 MB. */
+	private static function theme_files(): array {
+		static $files = null;
+		if ( null !== $files ) {
+			return $files;
+		}
+		$files = array();
+		$dirs  = array_unique( array( get_stylesheet_directory(), get_template_directory() ) );
+		foreach ( $dirs as $dir ) {
+			if ( ! is_dir( $dir ) ) {
+				continue;
+			}
+			$it = new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $dir, FilesystemIterator::SKIP_DOTS ) );
+			foreach ( $it as $f ) {
+				if ( count( $files ) >= 4000 ) {
+					break 2;
+				}
+				if ( $f->isFile() && $f->getSize() < 2097152 && preg_match( '/\.(php|css|scss|js|json|html?|twig|svg|xml)$/i', $f->getFilename() ) && false === strpos( $f->getPathname(), '/node_modules/' ) ) {
+					$files[] = $f->getPathname();
+				}
+			}
+		}
+		sort( $files );
+		return $files;
 	}
 
 	/** Etichetta leggibile della riga in cui si è trovata l'immagine. */
@@ -409,6 +529,10 @@ class LU3G_RP_Shared {
 				return 'campo ' . $r['meta_key'] . ' del termine #' . $r['term_id'];
 			case 'options':
 				return 'opzione ' . $r['option_name'];
+			case 'terms':
+				return 'descrizione ' . $r['taxonomy'] . ' #' . $r['term_taxonomy_id'];
+			case 'comments':
+				return 'commento #' . $r['comment_ID'] . ' su #' . $r['comment_post_ID'];
 			case 'as3cf':
 				return 'WP Offload Media, allegato #' . ( $r['source_id'] ?? '?' );
 		}
@@ -433,6 +557,25 @@ class LU3G_RP_Shared {
 		while ( $cur['i'] < count( $keys ) && microtime( true ) - $start < 5 ) {
 			$k   = $keys[ $cur['i'] ];
 			$src = $sources[ $k ];
+			if ( 'files' === $k ) {
+				$files = self::theme_files();
+				$slice = array_slice( $files, (int) $cur['last'], (int) $src['limit'] );
+				if ( ! $slice ) {
+					++$cur['i'];
+					$cur['last'] = 0;
+					continue;
+				}
+				$found = array();
+				foreach ( $slice as $file ) {
+					$text = (string) file_get_contents( $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- file locale del tema
+					self::extract( $text, 'file del tema ' . str_replace( trailingslashit( WP_CONTENT_DIR ), '', $file ), $found );
+				}
+				$cur['last'] = (int) $cur['last'] + count( $slice );
+				if ( $found ) {
+					self::match( $check_id, $found );
+				}
+				continue;
+			}
 			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 			$rows = $wpdb->get_results( $wpdb->prepare( "SELECT {$src['cols']} FROM {$src['table']} WHERE {$src['id']} > %d AND ({$src['where']}) ORDER BY {$src['id']} LIMIT %d", (int) $cur['last'], (int) $src['limit'] ), ARRAY_A );
 			if ( $wpdb->last_error ) {

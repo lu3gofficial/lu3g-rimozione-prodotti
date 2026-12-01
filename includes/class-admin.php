@@ -26,6 +26,7 @@ class LU3G_RP_Admin {
 			add_action( 'admin_post_lu3g_rp_' . $a, array( __CLASS__, 'handle_' . $a ) );
 		}
 		add_action( 'wp_ajax_lu3g_rp_step', array( __CLASS__, 'ajax_step' ) );
+		add_action( 'wp_ajax_lu3g_rp_remote', array( __CLASS__, 'ajax_remote' ) );
 		add_filter( 'plugin_action_links_' . plugin_basename( LU3G_RP_FILE ), array( __CLASS__, 'action_links' ) );
 	}
 
@@ -307,6 +308,33 @@ class LU3G_RP_Admin {
 		}
 		if ( ! empty( $res['error'] ) ) {
 			wp_send_json_error( $res );
+		}
+		wp_send_json_success( $res );
+	}
+
+	/** Verifica diretta su un altro sito: un passo per chiamata (le credenziali arrivano ogni volta e non si salvano). */
+	public static function ajax_remote(): void {
+		if ( ! current_user_can( self::cap() ) || ! check_ajax_referer( 'lu3g_rp_step', 'nonce', false ) ) {
+			wp_send_json_error( array( 'error' => 'Sessione scaduta o permessi insufficienti: ricarica la pagina.' ), 403 );
+		}
+		$job = LU3G_RP_Jobs::get( absint( $_POST['id'] ?? 0 ) );
+		if ( ! $job || 'done' === $job['status'] ) {
+			wp_send_json_error( array( 'error' => 'Lavoro non trovato o già completato.' ) );
+		}
+		if ( function_exists( 'set_time_limit' ) ) {
+			@set_time_limit( 180 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors
+		}
+		$p     = wp_unslash( $_POST ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+		$state = json_decode( (string) ( $p['state'] ?? '{}' ), true );
+		$res   = LU3G_RP_Remote::step(
+			$job,
+			LU3G_RP_Shared::host( sanitize_text_field( (string) ( $p['site'] ?? '' ) ) ),
+			array( sanitize_user( (string) ( $p['user'] ?? '' ) ), preg_replace( '/[^A-Za-z0-9 ]/', '', (string) ( $p['pass'] ?? '' ) ) ),
+			sanitize_key( (string) ( $p['op'] ?? '' ) ),
+			is_array( $state ) ? $state : array()
+		);
+		if ( is_wp_error( $res ) ) {
+			wp_send_json_error( array( 'error' => $res->get_error_message() ) );
 		}
 		wp_send_json_success( $res );
 	}
@@ -790,40 +818,60 @@ class LU3G_RP_Admin {
 			<?php if ( $saved && $images && $shared && LU3G_RP_Shared::sites( (string) $s['shared_sites'] ) ) : ?>
 				<div class="lu3g-sub">
 					<h4 class="lu3g-h4">Verifica sugli altri siti</h4>
-					<ol class="lu3g-flow">
-						<li>
-							<span class="lu3g-flow__n">a</span>
-							<div><b>Scarica l'elenco delle immagini</b>
-							<a class="lu3g-btn" href="<?php echo esc_url( self::export_url( array( 'job' => $id, 'kind' => 'shared' ) ) ); ?>"><?php self::icon( 'download' ); ?>Immagini da verificare (CSV)</a></div>
-						</li>
-						<li>
-							<span class="lu3g-flow__n">b</span>
-							<div><b>Su ogni altro sito</b><p>Installa questo plugin da LU3G Hub (lì non serve WooCommerce), apri <b>Verifica immagini</b>, carica il file e alla fine scarica l'esito. Non modifica nulla.</p></div>
-						</li>
-						<li>
-							<span class="lu3g-flow__n">c</span>
-							<div><b>Carica qui gli esiti</b>
+					<p class="lu3g-help lu3g-help--lead">Su ogni sito serve questo plugin attivo (si installa da LU3G Hub, lì non serve WooCommerce) e una <b>password applicazione</b> di un amministratore: Utenti → Profilo → Password applicazione. Utente e password non vengono salvati; la password si può revocare quando hai finito.</p>
+					<div class="lu3g-sites">
+					<?php
+					foreach ( LU3G_RP_Shared::status( $job ) as $site => $st ) {
+						$ok     = $st['verified'] >= $st['total'];
+						$in_use = $ok ? LU3G_RP_Shared::in_use_list( $id, $site ) : array();
+						?>
+						<div class="lu3g-site <?php echo $ok ? 'is-ok' : ''; ?>" data-site="<?php echo esc_attr( $site ); ?>">
+							<div class="lu3g-site__head">
+								<i aria-hidden="true"></i>
+								<div><b><?php echo esc_html( $site ); ?></b>
+									<small><?php echo $ok ? esc_html( sprintf( 'Verificato il %1$s: %2$s immagini, %3$s in uso là (non verranno eliminate).', mysql2date( 'd/m/Y H:i', $st['date'] ), number_format_i18n( $st['verified'] ), number_format_i18n( $st['in_use'] ) ) ) : esc_html( $st['date'] ? sprintf( 'Esito incompleto: %1$s di %2$s immagini. Ripeti la verifica.', number_format_i18n( $st['verified'] ), number_format_i18n( $st['total'] ) ) : 'Da verificare.' ); ?></small>
+								</div>
+							</div>
+							<?php if ( 'done' !== $job['status'] ) : ?>
+							<div class="lu3g-site__form">
+								<input type="text" class="lu3g-input" data-remote="user" placeholder="Utente amministratore" autocomplete="off">
+								<input type="password" class="lu3g-input" data-remote="pass" placeholder="Password applicazione" autocomplete="new-password">
+								<button type="button" class="lu3g-btn <?php echo $ok ? '' : 'lu3g-btn--primary'; ?>" data-remote-go><?php echo $ok ? 'Verifica di nuovo' : 'Verifica ora'; ?></button>
+							</div>
+							<div class="lu3g-site__progress" hidden><div class="lu3g-bar"><span style="width:0%"></span></div><small></small></div>
+							<?php endif; ?>
+							<?php if ( $in_use ) : ?>
+								<details class="lu3g-more"><summary>Immagini in uso su <?php echo esc_html( $site ); ?> (<?php echo esc_html( number_format_i18n( $st['in_use'] ) ); ?>)</summary>
+									<div class="lu3g-table-wrap"><table class="lu3g-table lu3g-table--compact"><thead><tr><th>Allegato</th><th>File</th><th>Trovata</th><th>Dove</th></tr></thead><tbody>
+									<?php
+									foreach ( $in_use as $r ) {
+										echo '<tr><td class="lu3g-muted">#' . (int) $r['attachment_id'] . '</td><td class="lu3g-break">' . esc_html( $r['file'] ) . '</td><td>' . self::badge( 'esatta' === $r['match_type'] ? 'Indirizzo' : 'Nome file', 'esatta' === $r['match_type'] ? 'red' : 'amber' ) . '</td><td class="lu3g-break">' . esc_html( $r['detail'] ) . '</td></tr>'; // phpcs:ignore WordPress.Security.EscapeOutput
+									}
+									?>
+									</tbody></table></div>
+									<?php if ( $st['in_use'] > count( $in_use ) ) : ?><p class="lu3g-help">Le altre sono nell'elenco completo, colonna "messaggio", dopo l'eliminazione.</p><?php endif; ?>
+								</details>
+							<?php endif; ?>
+						</div>
+						<?php
+					}
+					?>
+					</div>
+					<details class="lu3g-more">
+						<summary>Senza password applicazione: verifica con i file</summary>
+						<ol class="lu3g-flow">
+							<li><span class="lu3g-flow__n">a</span><div><b>Scarica l'elenco</b> <a class="lu3g-btn" href="<?php echo esc_url( self::export_url( array( 'job' => $id, 'kind' => 'shared' ) ) ); ?>"><?php self::icon( 'download' ); ?>Immagini da verificare (CSV)</a></div></li>
+							<li><span class="lu3g-flow__n">b</span><div><b>Sull'altro sito</b><p>LU3G → Rimozione prodotti → Verifica immagini: carica il file e scarica l'esito.</p></div></li>
+							<li><span class="lu3g-flow__n">c</span><div><b>Carica qui gli esiti</b>
 							<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" enctype="multipart/form-data" class="lu3g-inline-upload">
 								<?php wp_nonce_field( 'lu3g_rp_shared_import' ); ?>
 								<input type="hidden" name="action" value="lu3g_rp_shared_import">
 								<input type="hidden" name="job" value="<?php echo esc_attr( (string) $id ); ?>">
 								<input type="file" name="lu3g_rp_results[]" accept=".csv,.xlsx" multiple required <?php disabled( 'done' === $job['status'] ); ?>>
-								<button class="lu3g-btn lu3g-btn--primary" <?php disabled( 'done' === $job['status'] ); ?>>Carica esiti</button>
-							</form></div>
-						</li>
-					</ol>
-					<ul class="lu3g-verify">
-						<?php
-						foreach ( LU3G_RP_Shared::status( $job ) as $site => $st ) {
-							$ok = $st['verified'] >= $st['total'];
-							self::check_item(
-								$site,
-								$ok,
-								$ok ? sprintf( '%1$s immagini verificate, %2$s in uso là: non verranno eliminate.', number_format_i18n( $st['verified'] ), number_format_i18n( $st['in_use'] ) ) : ( $st['date'] ? sprintf( 'Esito incompleto: %1$s di %2$s immagini.', number_format_i18n( $st['verified'] ), number_format_i18n( $st['total'] ) ) : 'Esito non ancora caricato.' )
-							);
-						}
-						?>
-					</ul>
+								<button class="lu3g-btn" <?php disabled( 'done' === $job['status'] ); ?>>Carica esiti</button>
+							</form></div></li>
+						</ol>
+					</details>
 				</div>
 			<?php else : ?>
 				<ul class="lu3g-verify">

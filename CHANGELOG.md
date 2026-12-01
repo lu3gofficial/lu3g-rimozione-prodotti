@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+- Verifica diretta delle immagini sugli altri siti che usano lo stesso bucket: al passo 3 si scrivono utente e password applicazione di un amministratore dell'altro sito e il plugin fa tutto da solo (invio dell'elenco, ricerca, esito salvato nel lavoro). Utente e password non vengono salvati. Sull'altro sito serve il plugin attivo (anche senza WooCommerce). La verifica con i file CSV resta disponibile.
+- La ricerca sugli altri siti copre anche i file del tema attivo e del tema padre (CSS, PHP, JS, JSON…), le descrizioni di categorie, marchi e altre tassonomie e i commenti, oltre a contenuti, campi personalizzati, opzioni e WP Offload Media.
+- Per ogni sito si vede l'elenco delle immagini in uso, con il punto in cui sono state trovate.
+- Passi, salvataggi, scarichi e fine dei lavori a blocchi aggiornano solo il riquadro del plugin, senza ricaricare la pagina di WordPress. Indietro e avanti del browser funzionano; se un lavoro è in corso il plugin chiede prima di cambiare passo.
+
 ## 0.3.0
 - La pagina del lavoro diventa una procedura in cinque passi, una schermata per volta: Anteprima, Redirect, Immagini, Cestino, Eliminazione. Si apre da sola sul primo passo da fare.
 - Ogni azione ha le sue verifiche: quelle automatiche (elenco scaricato, redirect salvati, esiti degli altri siti) si spuntano da sole, quelle da fare a mano (backup, prova su copia, controllo del sito) vanno spuntate per attivare il pulsante.

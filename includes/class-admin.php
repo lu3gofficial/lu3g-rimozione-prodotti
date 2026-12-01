@@ -327,7 +327,8 @@ class LU3G_RP_Admin {
 		$res = LU3G_RP_Crawl::step(
 			$job,
 			LU3G_RP_Shared::host( sanitize_text_field( wp_unslash( (string) ( $_POST['site'] ?? '' ) ) ) ),
-			'start' === ( $_POST['op'] ?? '' ) ? 'start' : 'step'
+			'start' === ( $_POST['op'] ?? '' ) ? 'start' : 'step',
+			'pagine' === ( $_POST['mode'] ?? '' ) ? 'pagine' : 'rapido'
 		);
 		if ( is_wp_error( $res ) ) {
 			wp_send_json_error( array( 'error' => $res->get_error_message() ) );
@@ -814,7 +815,7 @@ class LU3G_RP_Admin {
 			<?php if ( $saved && $images && $shared && LU3G_RP_Shared::sites( (string) $s['shared_sites'] ) ) : ?>
 				<div class="lu3g-sub">
 					<h4 class="lu3g-h4">Verifica sugli altri siti</h4>
-					<p class="lu3g-help lu3g-help--lead">Il plugin legge le pagine pubbliche di ogni sito partendo dalla sitemap, insieme ai fogli di stile del tema, e cerca indirizzi e nomi di file delle immagini. Sugli altri siti non serve installare niente né dare password. Non vede bozze, pagine private o impostazioni non pubblicate: se un sito ne usa, controllalo anche con i file.</p>
+					<p class="lu3g-help lu3g-help--lead">Sugli altri siti non serve installare niente né dare password. Il <b>controllo rapido</b> legge i contenuti dall'API pubblica di WordPress (pagine, prodotti, libreria media, categorie, commenti) e apre la home e una pagina per tipo. Il controllo <b>pagina per pagina</b> apre ogni pagina della sitemap come un visitatore: è più lento ma vede anche i campi mostrati dai modelli del tema (es. JetEngine). Se fai tutti e due, un'immagine resta se almeno uno la trova. Nessuno dei due vede bozze o pagine private: per quelle c'è il controllo con i file.</p>
 					<div class="lu3g-sites">
 					<?php
 					foreach ( LU3G_RP_Shared::status( $job ) as $site => $st ) {
@@ -835,7 +836,8 @@ class LU3G_RP_Admin {
 									<button type="button" class="lu3g-btn lu3g-btn--primary" data-remote-go data-op="step">Riprendi il controllo</button>
 									<button type="button" class="lu3g-btn lu3g-btn--ghost" data-remote-go data-op="start">Ricomincia da capo</button>
 								<?php else : ?>
-									<button type="button" class="lu3g-btn <?php echo $ok ? '' : 'lu3g-btn--primary'; ?>" data-remote-go data-op="start"><?php echo $ok ? 'Controlla di nuovo' : 'Controlla il sito'; ?></button>
+									<button type="button" class="lu3g-btn <?php echo $ok ? '' : 'lu3g-btn--primary'; ?>" data-remote-go data-op="start" data-mode="rapido" title="Legge i contenuti dall'API pubblica di WordPress, 50-100 per richiesta"><?php echo $ok ? 'Controllo rapido di nuovo' : 'Controllo rapido'; ?></button>
+									<button type="button" class="lu3g-btn lu3g-btn--ghost" data-remote-go data-op="start" data-mode="pagine" title="Apre ogni pagina come un visitatore: vede anche i campi mostrati dai modelli del tema">Pagina per pagina (più lento)</button>
 								<?php endif; ?>
 							</div>
 							<?php $pct = $part ? min( 99, 2 + (int) floor( 97 * $part['pos'] / max( 1, $part['total'] ) ) ) : 0; ?>

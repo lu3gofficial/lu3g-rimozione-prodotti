@@ -267,6 +267,7 @@
 				body.append( 'id', runner.getAttribute( 'data-id' ) );
 				body.append( 'site', card.getAttribute( 'data-site' ) );
 				body.append( 'op', op );
+				body.append( 'mode', btn.getAttribute( 'data-mode' ) || 'rapido' );
 				fetch( LU3G_RP.ajax, { method: 'POST', credentials: 'same-origin', body: body } ).then( function ( r ) {
 					return r.json();
 				} ).then( function ( res ) {

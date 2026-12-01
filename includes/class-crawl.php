@@ -2,9 +2,11 @@
 /**
  * Controllo pubblico delle immagini sugli altri siti che usano lo stesso bucket.
  *
- * Il sito che elimina legge le pagine pubbliche dell'altro sito, come farebbe un visitatore o un motore di ricerca:
- * parte da robots.txt e dalle sitemap (Rank Math, Yoast, WordPress), apre ogni pagina e i fogli di stile del sito
- * e cerca indirizzi e nomi di file delle immagini del lavoro. Sull'altro sito non serve installare niente né
+ * Il sito che elimina legge i contenuti pubblici dell'altro sito. Prima prova l'API pubblica di WordPress (la stessa
+ * che usano temi e app, senza accesso): contenuti di ogni tipo, libreria media, descrizioni dei termini e commenti,
+ * 50-100 per richiesta; poi apre la home e una pagina di esempio per tipo, con i fogli di stile, per vedere i modelli
+ * del tema. Se l'API è chiusa, parte da robots.txt e dalle sitemap (Rank Math, Yoast, WordPress) e apre ogni pagina.
+ * Cerca indirizzi e nomi di file delle immagini del lavoro. Sull'altro sito non serve installare niente né
  * dare password. Non vede bozze, pagine private, opzioni non pubblicate e file che nessuna pagina carica.
  *
  * Si contattano solo i domini indicati nel lavoro (e il loro www), solo indirizzi pubblici (wp_http_validate_url).
@@ -17,9 +19,9 @@ class LU3G_RP_Crawl {
 
 	const MAX_URLS   = 30000; // indirizzi al massimo per sito
 	const MAX_LINKS  = 5000;  // pagine al massimo seguendo i link, se il sito non ha sitemap
-	const PARALLEL   = 6;
+	const PARALLEL   = 8;
 	const BUDGET     = 7;     // secondi per passo
-	const MAX_BODY   = 5242880;
+	const MAX_BODY   = 20971520;
 	const USER_AGENT = 'LU3G Rimozione Prodotti (controllo immagini)';
 
 	private static function option( int $job_id, string $site ): string {
@@ -80,7 +82,7 @@ class LU3G_RP_Crawl {
 	}
 
 	/** Prepara il controllo: indice delle immagini del lavoro e prime pagine da leggere. @return array|WP_Error */
-	private static function init_state( array $job, string $site ) {
+	private static function init_state( array $job, string $site, string $mode ) {
 		$keys  = array();
 		$names = array();
 		$all   = array();
@@ -144,13 +146,91 @@ class LU3G_RP_Crawl {
 			'smaps'  => 0, // pagine trovate nelle sitemap
 			'links'  => false,
 			'failed' => 0,
+			'rest'   => false,
+			'items'  => 0, // contenuti letti dall'API
 		);
-		self::enqueue( $state, $base . 'robots.txt', 'robots', $site );
-		foreach ( array( 'sitemap_index.xml', 'wp-sitemap.xml', 'sitemap.xml' ) as $s ) {
-			self::enqueue( $state, $base . $s, 'sitemap', $site );
+		if ( 'pagine' === $mode ) {
+			self::fallback( $state, $site );
+		} else {
+			self::enqueue( $state, self::rest_url( $base, '/wp/v2/types' ), 'types', $site );
 		}
 		self::enqueue( $state, $base, 'page', $site );
 		return $state;
+	}
+
+	/** Indirizzo dell'API pubblica (rest_route funziona anche senza permalink). */
+	private static function rest_url( string $base, string $route, array $args = array() ): string {
+		return add_query_arg( $args, $base . '?rest_route=' . $route );
+	}
+
+	/** Senza API: sitemap e pagine una per una. */
+	private static function fallback( array &$state, string $site ): void {
+		self::enqueue( $state, $state['base'] . 'robots.txt', 'robots', $site );
+		foreach ( array( 'sitemap_index.xml', 'wp-sitemap.xml', 'sitemap.xml' ) as $s ) {
+			self::enqueue( $state, $state['base'] . $s, 'sitemap', $site );
+		}
+	}
+
+	/** Prima pagina di un elenco dell'API. */
+	private static function rest_list( array &$state, string $site, string $route, string $fields, int $per_page ): void {
+		self::enqueue( $state, self::rest_url( $state['base'], $route, array( 'per_page' => $per_page, 'page' => 1, '_fields' => $fields ) ), 'rest', $site );
+	}
+
+	private static function handle_rest( array &$state, string $site, string $url, string $type, string $body, int $total_pages ): void {
+		$data = json_decode( $body, true );
+		if ( 'types' === $type ) {
+			if ( ! is_array( $data ) || ! $data || isset( $data['code'] ) ) {
+				self::fallback( $state, $site );
+				return;
+			}
+			$state['rest'] = true;
+			$skip          = array( 'attachment', 'nav_menu_item', 'wp_block', 'wp_template', 'wp_template_part', 'wp_navigation', 'wp_global_styles', 'wp_font_family', 'wp_font_face', 'elementor_library', 'jet-engine', 'jet-theme-core' );
+			foreach ( $data as $slug => $t ) {
+				if ( in_array( $slug, $skip, true ) || empty( $t['rest_base'] ) ) {
+					continue;
+				}
+				$ns = ! empty( $t['rest_namespace'] ) ? $t['rest_namespace'] : 'wp/v2';
+				self::rest_list( $state, $site, '/' . $ns . '/' . $t['rest_base'], 'id,link,content,excerpt', 50 );
+			}
+			self::rest_list( $state, $site, '/wp/v2/media', 'id,link,source_url', 100 );
+			self::rest_list( $state, $site, '/wp/v2/comments', 'id,link,content', 100 );
+			self::enqueue( $state, self::rest_url( $state['base'], '/wp/v2/taxonomies' ), 'taxes', $site );
+			return;
+		}
+		if ( ! is_array( $data ) || isset( $data['code'] ) ) {
+			return; // tipo non pubblico o elenco vuoto
+		}
+		if ( 'taxes' === $type ) {
+			foreach ( $data as $t ) {
+				if ( ! empty( $t['rest_base'] ) && 'nav_menu' !== ( $t['slug'] ?? '' ) ) {
+					$ns = ! empty( $t['rest_namespace'] ) ? $t['rest_namespace'] : 'wp/v2';
+					self::rest_list( $state, $site, '/' . $ns . '/' . $t['rest_base'], 'id,link,description', 100 );
+				}
+			}
+			return;
+		}
+		// elenco: altre pagine dell'elenco e una pagina di esempio per vedere il modello del tema
+		parse_str( (string) wp_parse_url( $url, PHP_URL_QUERY ), $q );
+		if ( 1 === (int) ( $q['page'] ?? 0 ) ) {
+			for ( $p = 2; $p <= min( $total_pages, 2000 ); $p++ ) {
+				self::enqueue( $state, add_query_arg( 'page', $p, $url ), 'rest', $site );
+			}
+			if ( ! empty( $data[0]['link'] ) && false === strpos( (string) ( $q['rest_route'] ?? '' ), '/media' ) ) {
+				self::enqueue( $state, (string) $data[0]['link'], 'page', $site );
+			}
+		}
+		$route = (string) ( $q['rest_route'] ?? '' );
+		$label = false !== strpos( $route, '/media' ) ? 'libreria media ' : ( false !== strpos( $route, '/comments' ) ? 'commento su ' : ( isset( $data[0]['description'] ) ? 'archivio ' : 'pagina ' ) );
+		foreach ( $data as $item ) {
+			if ( ! is_array( $item ) ) {
+				continue;
+			}
+			++$state['items'];
+			$link = (string) ( $item['link'] ?? '' );
+			$path = '' !== $link ? (string) wp_parse_url( $link, PHP_URL_PATH ) : '';
+			unset( $item['link'] );
+			self::match( $state, (string) wp_json_encode( $item ), $label . ( '' !== $path ? $path : '#' . (int) ( $item['id'] ?? 0 ) ) );
+		}
 	}
 
 	private static function enqueue( array &$state, string $url, string $type, string $site ): bool {
@@ -202,7 +282,11 @@ class LU3G_RP_Crawl {
 		return ( $map[ $type ] ?? 'pagina ' ) . $path;
 	}
 
-	private static function handle( array &$state, string $site, string $url, string $type, int $code, string $body, string $location, string $ctype ): void {
+	private static function handle( array &$state, string $site, string $url, string $type, int $code, string $body, string $location, string $ctype, int $total_pages = 0 ): void {
+		if ( 'types' === $type && ( $code < 200 || $code >= 300 ) ) {
+			self::fallback( $state, $site ); // API chiusa
+			return;
+		}
 		if ( $code >= 300 && $code < 400 && '' !== $location ) {
 			self::enqueue( $state, self::absolute( $location, $url ), $type, $site );
 			return;
@@ -215,6 +299,10 @@ class LU3G_RP_Crawl {
 		}
 		if ( strlen( $body ) > self::MAX_BODY ) {
 			$body = substr( $body, 0, self::MAX_BODY );
+		}
+		if ( in_array( $type, array( 'types', 'taxes', 'rest' ), true ) ) {
+			self::handle_rest( $state, $site, $url, $type, $body, $total_pages );
+			return;
 		}
 
 		if ( 'robots' === $type ) {
@@ -285,7 +373,7 @@ class LU3G_RP_Crawl {
 		if ( '' === $class ) {
 			foreach ( $urls as $i => $url ) {
 				$res       = wp_safe_remote_get( $url, array( 'timeout' => 15, 'redirection' => 0, 'user-agent' => self::USER_AGENT, 'limit_response_size' => self::MAX_BODY ) );
-				$out[ $i ] = is_wp_error( $res ) ? array( 0, '', '', '' ) : array( (int) wp_remote_retrieve_response_code( $res ), (string) wp_remote_retrieve_body( $res ), (string) wp_remote_retrieve_header( $res, 'location' ), (string) wp_remote_retrieve_header( $res, 'content-type' ) );
+				$out[ $i ] = is_wp_error( $res ) ? array( 0, '', '', '', 0 ) : array( (int) wp_remote_retrieve_response_code( $res ), (string) wp_remote_retrieve_body( $res ), (string) wp_remote_retrieve_header( $res, 'location' ), (string) wp_remote_retrieve_header( $res, 'content-type' ), (int) wp_remote_retrieve_header( $res, 'x-wp-totalpages' ) );
 			}
 			return $out;
 		}
@@ -309,10 +397,10 @@ class LU3G_RP_Crawl {
 		foreach ( $urls as $i => $url ) {
 			$r = $res[ $i ] ?? null;
 			if ( ! is_object( $r ) || ! isset( $r->status_code ) ) {
-				$out[ $i ] = array( 0, '', '', '' );
+				$out[ $i ] = array( 0, '', '', '', 0 );
 				continue;
 			}
-			$out[ $i ] = array( (int) $r->status_code, (string) $r->body, (string) ( $r->headers['location'] ?? '' ), (string) ( $r->headers['content-type'] ?? '' ) );
+			$out[ $i ] = array( (int) $r->status_code, (string) $r->body, (string) ( $r->headers['location'] ?? '' ), (string) ( $r->headers['content-type'] ?? '' ), (int) ( $r->headers['x-wp-totalpages'] ?? 0 ) );
 		}
 		return $out;
 	}
@@ -321,7 +409,7 @@ class LU3G_RP_Crawl {
 	 * Un passo del controllo, chiamato più volte dal pannello. op: start (ricomincia) | step (continua).
 	 * @return array|WP_Error { next, pct, label }
 	 */
-	public static function step( array $job, string $site, string $op ) {
+	public static function step( array $job, string $site, string $op, string $mode = 'rapido' ) {
 		if ( ! in_array( $site, LU3G_RP_Shared::sites( (string) $job['settings']['shared_sites'] ), true ) ) {
 			return new WP_Error( 'lu3g_rp_crawl', 'Questo sito non è tra quelli indicati nel lavoro.' );
 		}
@@ -330,13 +418,13 @@ class LU3G_RP_Crawl {
 
 		if ( 'start' === $op ) {
 			delete_option( $opt );
-			$state = self::init_state( $job, $site );
+			$state = self::init_state( $job, $site, 'pagine' === $mode ? 'pagine' : 'rapido' );
 			if ( is_wp_error( $state ) ) {
 				return $state;
 			}
 			$state['updated'] = time();
 			update_option( $opt, $state, false );
-			return array( 'next' => 'step', 'pct' => 1, 'label' => 'Collegato a ' . LU3G_RP_Shared::host( $state['base'] ) . ': cerco la sitemap…' );
+			return array( 'next' => 'step', 'pct' => 1, 'label' => 'Collegato a ' . LU3G_RP_Shared::host( $state['base'] ) . ': cerco i contenuti…' );
 		}
 
 		$state = get_option( $opt );
@@ -355,7 +443,7 @@ class LU3G_RP_Crawl {
 		while ( microtime( true ) - $t0 < self::BUDGET ) {
 			if ( $state['pos'] >= count( $state['queue'] ) ) {
 				// nessuna pagina dalle sitemap: si riparte dalla home seguendo i link
-				if ( ! $state['links'] && 0 === $state['smaps'] ) {
+				if ( ! $state['links'] && 0 === $state['smaps'] && empty( $state['rest'] ) ) {
 					$state['links'] = true;
 					self::enqueue( $state, $state['base'], 'page+', $site );
 					continue;
@@ -365,22 +453,25 @@ class LU3G_RP_Crawl {
 			$batch = array_slice( $state['queue'], $state['pos'], self::PARALLEL );
 			$res   = self::fetch( array_column( $batch, 0 ) );
 			foreach ( $batch as $i => $item ) {
-				list( $code, $body, $loc, $ctype ) = $res[ $i ];
-				$type                               = 'page+' === $item[1] ? 'page' : $item[1];
-				self::handle( $state, $site, $item[0], $type, $code, $body, $loc, $ctype );
+				list( $code, $body, $loc, $ctype, $tp ) = $res[ $i ];
+				$type                                    = 'page+' === $item[1] ? 'page' : $item[1];
+				self::handle( $state, $site, $item[0], $type, $code, $body, $loc, $ctype, (int) $tp );
 			}
 			$state['pos'] += count( $batch );
 		}
 
 		delete_transient( $lock );
 		$total = count( $state['queue'] );
-		if ( $state['pos'] < $total || ( ! $state['links'] && 0 === $state['smaps'] ) ) {
+		if ( $state['pos'] < $total || ( ! $state['links'] && 0 === $state['smaps'] && empty( $state['rest'] ) ) ) {
 			$state['updated'] = time();
 			update_option( $opt, $state, false );
 			return array(
 				'next'  => 'step',
 				'pct'   => min( 99, 2 + (int) floor( 97 * $state['pos'] / max( 1, $total ) ) ),
-				'label' => sprintf( 'Lette %1$s pagine di %2$s%3$s', number_format_i18n( $state['pos'] ), number_format_i18n( $total ), $state['found'] ? ' · ' . number_format_i18n( count( $state['found'] ) ) . ' immagini in uso' : '' ),
+				'label' => ( empty( $state['rest'] )
+					? sprintf( 'Lette %1$s pagine di %2$s', number_format_i18n( $state['pos'] ), number_format_i18n( $total ) )
+					: sprintf( 'Lettura rapida: %1$s richieste di %2$s, %3$s contenuti letti', number_format_i18n( $state['pos'] ), number_format_i18n( $total ), number_format_i18n( $state['items'] ) ) )
+					. ( $state['found'] ? ' · ' . number_format_i18n( count( $state['found'] ) ) . ' immagini in uso' : '' ),
 			);
 		}
 
@@ -390,11 +481,30 @@ class LU3G_RP_Crawl {
 			$f      = $state['found'][ $aid ] ?? null;
 			$list[] = array( $aid, $f ? 1 : 0, $f ? $f[0] : '', $f ? $f[1] : '' );
 		}
-		$note  = sprintf( 'controllo pubblico, %s pagine', number_format_i18n( $state['pages'] ) );
+		$read = empty( $state['rest'] ) ? sprintf( '%s pagine', number_format_i18n( $state['pages'] ) ) : sprintf( '%1$s contenuti e %2$s pagine', number_format_i18n( $state['items'] ), number_format_i18n( $state['pages'] ) );
+		$kind = empty( $state['rest'] ) ? 'pagina per pagina' : 'rapido';
+
+		// fatto anche l'altro controllo: un'immagine resta in uso se almeno uno dei due l'ha trovata
+		$prev  = (string) ( LU3G_RP_Jobs::get( $id )['summary']['shared'][ $site ]['file'] ?? '' );
+		$other = 'rapido' === $kind ? 'pagina per pagina' : 'rapido';
+		$both  = false !== strpos( $prev, 'rapido e pagina per pagina' ) || 0 === strpos( $prev, 'controllo ' . $other );
+		if ( $both ) {
+			global $wpdb;
+			$table = LU3G_RP_DB::shared();
+			$old   = (array) $wpdb->get_results( $wpdb->prepare( "SELECT attachment_id, match_type, detail FROM {$table} WHERE job_id = %d AND site = %s AND in_use = 1", $id, $site ), OBJECT_K ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			foreach ( $list as &$row ) {
+				if ( ! $row[1] && isset( $old[ $row[0] ] ) ) {
+					$row = array( $row[0], 1, $old[ $row[0] ]->match_type, $old[ $row[0] ]->detail );
+				}
+			}
+			unset( $row );
+			$kind = 'rapido e pagina per pagina';
+		}
+		$note = 'controllo ' . $kind . ', ' . $read;
 		$saved = LU3G_RP_Shared::save_result( $id, $site, $list, $note );
 		delete_option( $opt );
 		$warn = '';
-		if ( $state['pages'] < 2 ) {
+		if ( $state['pages'] + (int) ( $state['items'] ?? 0 ) < 2 ) {
 			$warn = ' Attenzione: ho letto pochissime pagine, controlla che il sito sia raggiungibile e non protetto.';
 		} elseif ( $total >= self::MAX_URLS || ( $state['links'] && $total >= self::MAX_LINKS ) ) {
 			$warn = ' Il sito è molto grande: ho letto le prime ' . number_format_i18n( $total ) . ' pagine.';
@@ -402,7 +512,7 @@ class LU3G_RP_Crawl {
 		return array(
 			'next'  => '',
 			'pct'   => 100,
-			'label' => sprintf( 'Fatto: lette %1$s pagine, %2$s immagini su %3$s in uso su %4$s.', number_format_i18n( $state['pages'] ), number_format_i18n( $saved['in_use'] ), number_format_i18n( $saved['rows'] ), $site ) . $warn,
+			'label' => sprintf( 'Fatto: letti %1$s, %2$s immagini su %3$s in uso su %4$s.', $read, number_format_i18n( $saved['in_use'] ), number_format_i18n( $saved['rows'] ), $site ) . $warn,
 		);
 	}
 }

@@ -331,7 +331,7 @@ class LU3G_RP_Admin {
 			'pagine' === ( $_POST['mode'] ?? '' ) ? 'pagine' : 'rapido'
 		);
 		if ( is_wp_error( $res ) ) {
-			wp_send_json_error( array( 'error' => $res->get_error_message() ) );
+			wp_send_json_error( array( 'error' => $res->get_error_message(), 'busy' => 'lu3g_rp_busy' === $res->get_error_code() ) );
 		}
 		wp_send_json_success( $res );
 	}

@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.6.1
+- Se un passo del controllo sta ancora finendo sul server (per esempio dopo un timeout della connessione), il pannello aspetta e continua da solo invece di fermarsi con "già in corso".
+
 ## 0.6.0
 - Controllo rapido degli altri siti: legge dall'API pubblica di WordPress (senza accesso) i contenuti di ogni tipo, la libreria media, le descrizioni dei termini e i commenti, 50-100 per richiesta, e apre la home e una pagina di esempio per tipo con i fogli di stile. In prova locale con 500 articoli: 1 secondo contro 33 del controllo pagina per pagina. Se l'API è chiusa, passa da solo alle sitemap.
 - Resta il controllo pagina per pagina, più lento, che vede anche i campi mostrati dai modelli del tema. Se si fanno tutti e due sullo stesso sito, un'immagine resta in uso se almeno uno dei due l'ha trovata.

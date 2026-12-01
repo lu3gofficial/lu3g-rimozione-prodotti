@@ -259,6 +259,7 @@
 				txt.textContent = 'Riprendo il controllo…';
 			}
 			var retries = 0;
+			var waits = 0;
 			busyOn();
 			( function next( op ) {
 				var body = new FormData();
@@ -271,12 +272,22 @@
 				fetch( LU3G_RP.ajax, { method: 'POST', credentials: 'same-origin', body: body } ).then( function ( r ) {
 					return r.json();
 				} ).then( function ( res ) {
+					if ( res && ! res.success && res.data && res.data.busy && waits < 20 ) {
+						// il passo precedente (es. dopo un timeout) gira ancora sul server: si aspetta e si continua
+						waits++;
+						txt.textContent = res.data.error;
+						setTimeout( function () {
+							next( op );
+						}, 8000 );
+						return;
+					}
 					if ( ! res || ! res.success ) {
 						var err = new Error( ( res && res.data && res.data.error ) || 'Errore sconosciuto' );
 						err.fatal = true;
 						throw err;
 					}
 					retries = 0;
+					waits = 0;
 					var d = res.data;
 					bar.style.width = ( d.pct || 0 ) + '%';
 					txt.textContent = d.label || '';

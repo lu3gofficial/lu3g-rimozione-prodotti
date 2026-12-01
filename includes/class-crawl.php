@@ -435,7 +435,7 @@ class LU3G_RP_Crawl {
 		// una sola scheda alla volta sullo stesso controllo
 		$lock = 'lu3g_rp_crawl_lock_' . md5( $opt );
 		if ( get_transient( $lock ) ) {
-			return new WP_Error( 'lu3g_rp_crawl', 'Il controllo di questo sito è già in corso (forse in un\'altra scheda). Aspetta un minuto e riprendi.' );
+			return new WP_Error( 'lu3g_rp_busy', 'Il passo precedente sta ancora finendo sul server, aspetto e continuo…' );
 		}
 		set_transient( $lock, 1, 60 );
 

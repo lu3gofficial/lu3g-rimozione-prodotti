@@ -3,7 +3,7 @@
 Plugin WordPress per togliere in blocco migliaia di prodotti WooCommerce da un elenco di ID, limitando i danni SEO.
 Pensato per cataloghi grandi (migliaia di prodotti fuori produzione), utilizzabile su qualsiasi sito WooCommerce.
 
-**Versione:** 0.2.1 (01/12/2026). Testata come LU3G Hub. 0.2.0: Verifica delle immagini sugli altri siti che usano lo stesso bucket S3 e nuova grafica del pannello.
+**Versione:** 0.2.2 (02/12/2026). Correzioni all'interfaccia. 0.2.1: Testata come LU3G Hub. 0.2.0: Verifica delle immagini sugli altri siti che usano lo stesso bucket S3 e nuova grafica del pannello.
 Provata su un WordPress di prova con WooCommerce simulato:
 **va provata su una copia del sito vero prima di usarla in produzione.**
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2
+- Corretta una regola CSS che azzerava margini e spaziature di passi, etichette ed elenchi del pannello.
+- Passi del lavoro: un solo passo "adesso" alla volta. Riquadri dei numeri ridisegnati. Pulsante di scelta file in stile LU3G.
+
 ## 0.2.1
 - Testata del pannello uguale a quella di LU3G Hub (logo LU3G, sfondo nero, carattere Manrope incluso nel plugin) e colori del pannello allineati allo stile LU3G.
 

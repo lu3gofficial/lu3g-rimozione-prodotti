@@ -467,16 +467,27 @@ class LU3G_RP_Admin {
 		$trashed = (int) ( $counts['trashed'] ?? 0 );
 		$deleted = (int) ( $counts['deleted'] ?? 0 );
 		$images  = ! empty( $s['delete_images'] );
-		$steps   = array(
-			array( 'Anteprima', 'analyzing' === $status ? 'current' : 'done' ),
-			array( 'Redirect', 'analyzing' === $status ? 'todo' : ( 'ready' === $status && ! $trashed && ! $deleted ? 'current' : 'done' ) ),
-			array( 'Verifica immagini', ! $images || 'not_shared' === $s['bucket'] ? 'skip' : ( '' === LU3G_RP_Shared::gate( array_merge( $job, array( 'settings' => array_merge( $s, array( 'mode' => 'delete' ) ) ) ) ) ? 'done' : ( 'analyzing' === $status ? 'todo' : 'current' ) ) ),
+		$verified = ! $images || 'not_shared' === $s['bucket'] || '' === LU3G_RP_Shared::gate( array_merge( $job, array( 'settings' => array_merge( $s, array( 'mode' => 'delete' ) ) ) ) );
+		$steps    = array(
+			array( 'Anteprima', 'analyzing' === $status ? 'doing' : 'done' ),
+			array( 'Redirect', 'analyzing' === $status ? 'todo' : ( $trashed || $deleted || 'done' === $status ? 'done' : 'doing' ) ),
+			array( 'Verifica immagini', ! $images || 'not_shared' === $s['bucket'] ? 'skip' : ( $verified ? 'done' : 'todo' ) ),
 			array( 'Cestino', $trashed || $deleted || 'done' === $status ? 'done' : 'todo' ),
-			array( 'Eliminazione', 'done' === $status && 'delete' === $s['mode'] ? 'done' : ( $deleted ? 'current' : 'todo' ) ),
+			array( 'Eliminazione', 'done' === $status && 'delete' === $s['mode'] ? 'done' : 'todo' ),
 		);
+		// un solo passo "adesso": il primo non ancora fatto
+		$now = false;
+		foreach ( $steps as $k => $st ) {
+			if ( ! $now && in_array( $st[1], array( 'doing', 'todo' ), true ) ) {
+				$steps[ $k ][1] = 'current';
+				$now            = true;
+			} elseif ( 'doing' === $st[1] ) {
+				$steps[ $k ][1] = 'todo';
+			}
+		}
 		echo '<ol class="lu3g-stepper">';
 		foreach ( $steps as $i => $st ) {
-			$label = array( 'done' => 'fatto', 'current' => 'da fare ora', 'todo' => 'dopo', 'skip' => 'non serve' )[ $st[1] ];
+			$label = array( 'done' => 'fatto', 'current' => 'adesso', 'todo' => 'da fare', 'skip' => 'non serve' )[ $st[1] ];
 			echo '<li class="is-' . esc_attr( $st[1] ) . '"><span class="lu3g-stepper__dot">' . ( 'done' === $st[1] ? '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>' : (int) ( $i + 1 ) ) . '</span><span class="lu3g-stepper__label">' . esc_html( $st[0] ) . '<small>' . esc_html( $label ) . '</small></span></li>'; // phpcs:ignore WordPress.Security.EscapeOutput
 		}
 		echo '</ol>';

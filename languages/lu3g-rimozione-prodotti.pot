@@ -1,0 +1,119 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: LU3G Rimozione Prodotti 0.1.0\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"X-Domain: lu3g-rimozione-prodotti\n"
+
+#: includes/class-admin.php:35
+msgid "LU3G Rimozione Prodotti"
+msgstr ""
+
+#: includes/class-admin.php:37
+msgid "Rimozione prodotti"
+msgstr ""
+
+#: includes/class-admin.php:219
+msgid "Anteprima in corso"
+msgstr ""
+
+#: includes/class-admin.php:220
+msgid "Pronto"
+msgstr ""
+
+#: includes/class-admin.php:221
+msgid "In esecuzione"
+msgstr ""
+
+#: includes/class-admin.php:222
+msgid "Nel cestino"
+msgstr ""
+
+#: includes/class-admin.php:223
+msgid "Completato"
+msgstr ""
+
+#: includes/class-admin.php:229
+msgid "Rimozione massiva prodotti"
+msgstr ""
+
+#: includes/class-admin.php:250
+msgid "WooCommerce"
+msgstr ""
+
+#: includes/class-admin.php:250
+msgid "Attivo"
+msgstr ""
+
+#: includes/class-admin.php:250
+msgid "Non attivo"
+msgstr ""
+
+#: includes/class-admin.php:251
+msgid "Redirezioni Rank Math"
+msgstr ""
+
+#: includes/class-admin.php:251
+msgid "Disponibili"
+msgstr ""
+
+#: includes/class-admin.php:251
+msgid "Non disponibili: redirect gestiti dal plugin"
+msgstr ""
+
+#: includes/class-admin.php:252
+msgid "Immagini su storage esterno"
+msgstr ""
+
+#: includes/class-admin.php:252
+msgid "Nessun plugin di offload riconosciuto"
+msgstr ""
+
+#: includes/class-admin.php:319
+msgid "Redirect 301"
+msgstr ""
+
+#: includes/class-admin.php:320
+msgid "Codice 410"
+msgstr ""
+
+#: includes/class-admin.php:322
+msgid "Indirizzi con traffico"
+msgstr ""
+
+#: includes/class-admin.php:324
+msgid "Prodotti con immagini"
+msgstr ""
+
+#: includes/class-admin.php:369
+msgid "301 solo per gli indirizzi elencati qui sotto, 410 per gli altri (consigliato)"
+msgstr ""
+
+#: includes/class-admin.php:370
+msgid "301 per tutti verso la pagina più vicina (collezione → brand → categoria)"
+msgstr ""
+
+#: includes/class-admin.php:371
+msgid "410 per tutti"
+msgstr ""
+
+#: includes/class-admin.php:383
+msgid "Rank Math → Redirezioni (consigliato)"
+msgstr ""
+
+#: includes/class-admin.php:384
+msgid "Gestiti da questo plugin (deve restare attivo)"
+msgstr ""
+
+#: includes/class-admin.php:385
+msgid "Nessun redirect (i prodotti risponderanno 404)"
+msgstr ""
+
+#: includes/class-admin.php:389
+msgid "Sposta nel cestino (si può annullare)"
+msgstr ""
+
+#: includes/class-admin.php:390
+msgid "Elimina definitivamente"
+msgstr ""

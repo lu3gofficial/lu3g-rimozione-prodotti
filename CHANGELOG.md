@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.1
+- Guida "Come funziona" nel pannello (LU3G → Rimozione prodotti): cosa fare prima di iniziare, i cinque passi (elenco, anteprima, redirect, cestino, eliminazione definitiva) e cosa fare se qualcosa si interrompe. Aperta finché non c'è nessun lavoro, poi richiudibile; link dalla pagina di ogni lavoro.
+
 ## 0.1.0
 - Prima versione. Pannello in LU3G → Rimozione prodotti (menu di LU3G Hub, priorità 20; senza Hub voce propria).
 - Caricamento di un elenco di ID prodotto da XLSX (primo foglio) o CSV, colonna trovata da sola (intestazione "ID") o indicata a mano.

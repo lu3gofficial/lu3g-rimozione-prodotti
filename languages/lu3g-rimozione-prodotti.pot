@@ -1,6 +1,6 @@
 msgid ""
 msgstr ""
-"Project-Id-Version: LU3G Rimozione Prodotti 0.1.0\n"
+"Project-Id-Version: LU3G Rimozione Prodotti 0.1.1\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
@@ -70,50 +70,150 @@ msgstr ""
 msgid "Nessun plugin di offload riconosciuto"
 msgstr ""
 
-#: includes/class-admin.php:319
-msgid "Redirect 301"
-msgstr ""
-
-#: includes/class-admin.php:320
-msgid "Codice 410"
+#: includes/class-admin.php:300
+msgid "Come funziona: la guida passo per passo"
 msgstr ""
 
 #: includes/class-admin.php:322
+msgid "Redirect 301"
+msgstr ""
+
+#: includes/class-admin.php:323
+msgid "Codice 410"
+msgstr ""
+
+#: includes/class-admin.php:325
 msgid "Indirizzi con traffico"
 msgstr ""
 
-#: includes/class-admin.php:324
+#: includes/class-admin.php:327
 msgid "Prodotti con immagini"
 msgstr ""
 
-#: includes/class-admin.php:369
+#: includes/class-admin.php:372
 msgid "301 solo per gli indirizzi elencati qui sotto, 410 per gli altri (consigliato)"
 msgstr ""
 
-#: includes/class-admin.php:370
+#: includes/class-admin.php:373
 msgid "301 per tutti verso la pagina più vicina (collezione → brand → categoria)"
 msgstr ""
 
-#: includes/class-admin.php:371
+#: includes/class-admin.php:374
 msgid "410 per tutti"
 msgstr ""
 
-#: includes/class-admin.php:383
+#: includes/class-admin.php:386
 msgid "Rank Math → Redirezioni (consigliato)"
 msgstr ""
 
-#: includes/class-admin.php:384
+#: includes/class-admin.php:387
 msgid "Gestiti da questo plugin (deve restare attivo)"
 msgstr ""
 
-#: includes/class-admin.php:385
+#: includes/class-admin.php:388
 msgid "Nessun redirect (i prodotti risponderanno 404)"
 msgstr ""
 
-#: includes/class-admin.php:389
+#: includes/class-admin.php:392
 msgid "Sposta nel cestino (si può annullare)"
 msgstr ""
 
-#: includes/class-admin.php:390
+#: includes/class-admin.php:393 includes/class-admin.php:492
 msgid "Elimina definitivamente"
+msgstr ""
+
+#: includes/class-admin.php:461
+msgid "Come funziona"
+msgstr ""
+
+#: includes/class-admin.php:461
+msgid "Leggila prima di usare il plugin su un sito in produzione"
+msgstr ""
+
+#: includes/class-admin.php:464
+msgid "Prima di iniziare"
+msgstr ""
+
+#: includes/class-admin.php:466
+msgid "Fai un backup completo del database (e, se puoi, provalo prima su una copia del sito)."
+msgstr ""
+
+#: includes/class-admin.php:467
+msgid "Se hai accesso a Search Console, esporta le pagine prodotto con clic o link esterni degli ultimi 12 mesi: servono al passo 3."
+msgstr ""
+
+#: includes/class-admin.php:468
+msgid "Caricare il file e guardare l'anteprima non modifica nulla: si può sempre provare."
+msgstr ""
+
+#: includes/class-admin.php:473
+msgid "Carica l'elenco"
+msgstr ""
+
+#: includes/class-admin.php:474
+msgid "Un file Excel (.xlsx, viene letto il primo foglio) o .csv con una colonna di ID prodotto, con intestazione \"ID\". Se la colonna ha un altro nome, scrivi la lettera (A, B, …). Righe vuote, testi e ID ripetuti vengono ignorati."
+msgstr ""
+
+#: includes/class-admin.php:477
+msgid "Controlla l'anteprima"
+msgstr ""
+
+#: includes/class-admin.php:478
+msgid "Il plugin legge ogni prodotto senza toccarlo e ti dice quanti sono, quali ID non esistono o non sono prodotti e quali brand e collezioni resterebbero senza prodotti. Quelle pagine vanno poi tolte a mano da menu e link: il plugin non le modifica."
+msgstr ""
+
+#: includes/class-admin.php:479
+msgid "Scarica subito \"Elenco completo (CSV)\": è il backup di indirizzi e dati dei prodotti."
+msgstr ""
+
+#: includes/class-admin.php:482
+msgid "Scegli i redirect"
+msgstr ""
+
+#: includes/class-admin.php:483
+msgid "Per un prodotto eliminato senza sostituto, Google consiglia il codice 410 (\"rimosso definitivamente\"): la pagina esce dall'indice senza penalizzare il sito. Mandare migliaia di prodotti alla home o a una categoria generica non aiuta, perché Google li tratta come errori."
+msgstr ""
+
+#: includes/class-admin.php:484
+msgid "Per le pagine che hanno ancora visite o link da altri siti conviene invece un 301 verso la pagina più vicina: incolla i loro indirizzi nel riquadro \"Indirizzi con traffico\". Il plugin sceglie da solo la collezione, se resta con prodotti, altrimenti il brand, altrimenti la categoria."
+msgstr ""
+
+#: includes/class-admin.php:485
+msgid "I redirect si salvano in Rank Math → Redirezioni, dove puoi vederli e modificarli. Senza Rank Math li gestisce il plugin, che in quel caso deve restare attivo."
+msgstr ""
+
+#: includes/class-admin.php:488
+msgid "Sposta nel cestino"
+msgstr ""
+
+#: includes/class-admin.php:489
+msgid "Primo giro consigliato: i prodotti vanno nel cestino e i redirect diventano attivi. Controlla il sito (qualche indirizzo eliminato, le categorie, la ricerca). Se qualcosa non va, \"Annulla\" rimette tutti i prodotti com'erano e toglie i redirect creati."
+msgstr ""
+
+#: includes/class-admin.php:493
+msgid "Quando è tutto a posto, scegli \"Elimina definitivamente\" nelle impostazioni, salva ed esegui. Con l'opzione attiva vengono eliminate anche le immagini che nessun altro contenuto usa. Se le immagini sono su S3 con un plugin di offload, vengono tolte anche dal bucket. Questo passo non si può annullare."
+msgstr ""
+
+#: includes/class-admin.php:497
+msgid "Si è interrotto a metà?"
+msgstr ""
+
+#: includes/class-admin.php:497
+msgid "Riapri il lavoro e premi di nuovo il pulsante: riprende dal punto in cui si era fermato. Se il server va in timeout, abbassa \"Prodotti per blocco\"."
+msgstr ""
+
+#: includes/class-admin.php:498
+msgid "Un prodotto è in errore?"
+msgstr ""
+
+#: includes/class-admin.php:498
+msgid "Se il redirect non si salva, il prodotto non viene toccato. Il motivo è nella colonna \"messaggio\" dell'elenco completo."
+msgstr ""
+
+#: includes/class-admin.php:499
+msgid "Dopo la rimozione"
+msgstr ""
+
+#: includes/class-admin.php:499
+msgid "Nelle settimane successive controlla in Search Console le pagine non trovate e il traffico organico. La sitemap di Rank Math si aggiorna da sola."
 msgstr ""

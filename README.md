@@ -3,7 +3,7 @@
 Plugin WordPress per togliere in blocco migliaia di prodotti WooCommerce da un elenco di ID, limitando i danni SEO.
 Pensato per cataloghi grandi (migliaia di prodotti fuori produzione), utilizzabile su qualsiasi sito WooCommerce.
 
-**Versione:** 0.1.0 (01/12/2026). Prima versione, provata su un WordPress di prova con WooCommerce simulato:
+**Versione:** 0.1.1 (01/12/2026). Guida "Come funziona" nel pannello. 0.1.0: prima versione, provata su un WordPress di prova con WooCommerce simulato:
 **va provata su una copia del sito vero prima di usarla in produzione.**
 
 ## Come si usa

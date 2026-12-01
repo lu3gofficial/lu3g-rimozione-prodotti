@@ -253,6 +253,7 @@ class LU3G_RP_Admin {
 				?>
 			</section>
 		</div>
+		<?php self::guide( ! LU3G_RP_Jobs::all() ); ?>
 		<section class="lu3g-card lu3g-card--flush">
 			<header class="lu3g-card__head lu3g-pad"><h2>Lavori</h2></header>
 			<?php
@@ -295,6 +296,8 @@ class LU3G_RP_Admin {
 			<div class="lu3g-stat is-info"><span>Nel cestino / eliminati</span><strong data-count="done"><?php echo esc_html( number_format_i18n( $n( 'trashed' ) ) . ' / ' . number_format_i18n( $n( 'deleted' ) ) ); ?></strong></div>
 			<div class="lu3g-stat <?php echo $n( 'error' ) ? 'is-warn' : ''; ?>"><span>Errori</span><strong data-count="error"><?php echo esc_html( number_format_i18n( $n( 'error' ) ) ); ?></strong></div>
 		</div>
+
+		<p class="lu3g-rp-guide-link"><a href="<?php echo esc_url( self::url() . '#lu3g-rp-guida' ); ?>"><?php esc_html_e( 'Come funziona: la guida passo per passo', 'lu3g-rimozione-prodotti' ); ?> →</a></p>
 
 		<section class="lu3g-card lu3g-rp-progress" hidden>
 			<header class="lu3g-card__head"><h2 class="lu3g-rp-progress__title">Lavoro in corso</h2><span class="lu3g-rp-progress__num"></span></header>
@@ -445,6 +448,58 @@ class LU3G_RP_Admin {
 			</form>
 		<?php endif; ?>
 		</div>
+		<?php
+	}
+
+	/**
+	 * Guida "Come funziona", nella pagina principale del pannello. Aperta se non c'è ancora nessun lavoro.
+	 * Scritta per chi usa il plugin sul sito, non per chi lo sviluppa (per quello c'è il README).
+	 */
+	private static function guide( bool $open ): void {
+		?>
+		<details class="lu3g-card lu3g-rp-guide" id="lu3g-rp-guida" <?php echo $open ? 'open' : ''; ?>>
+			<summary><h2><?php esc_html_e( 'Come funziona', 'lu3g-rimozione-prodotti' ); ?></h2><span class="lu3g-muted"><?php esc_html_e( 'Leggila prima di usare il plugin su un sito in produzione', 'lu3g-rimozione-prodotti' ); ?></span></summary>
+			<div class="lu3g-rp-guide__body">
+				<div class="lu3g-rp-guide__warn">
+					<strong><?php esc_html_e( 'Prima di iniziare', 'lu3g-rimozione-prodotti' ); ?></strong>
+					<ul>
+						<li><?php esc_html_e( 'Fai un backup completo del database (e, se puoi, provalo prima su una copia del sito).', 'lu3g-rimozione-prodotti' ); ?></li>
+						<li><?php esc_html_e( 'Se hai accesso a Search Console, esporta le pagine prodotto con clic o link esterni degli ultimi 12 mesi: servono al passo 3.', 'lu3g-rimozione-prodotti' ); ?></li>
+						<li><?php esc_html_e( 'Caricare il file e guardare l\'anteprima non modifica nulla: si può sempre provare.', 'lu3g-rimozione-prodotti' ); ?></li>
+					</ul>
+				</div>
+				<ol class="lu3g-rp-steps">
+					<li>
+						<strong><?php esc_html_e( 'Carica l\'elenco', 'lu3g-rimozione-prodotti' ); ?></strong>
+						<p><?php esc_html_e( 'Un file Excel (.xlsx, viene letto il primo foglio) o .csv con una colonna di ID prodotto, con intestazione "ID". Se la colonna ha un altro nome, scrivi la lettera (A, B, …). Righe vuote, testi e ID ripetuti vengono ignorati.', 'lu3g-rimozione-prodotti' ); ?></p>
+					</li>
+					<li>
+						<strong><?php esc_html_e( 'Controlla l\'anteprima', 'lu3g-rimozione-prodotti' ); ?></strong>
+						<p><?php esc_html_e( 'Il plugin legge ogni prodotto senza toccarlo e ti dice quanti sono, quali ID non esistono o non sono prodotti e quali brand e collezioni resterebbero senza prodotti. Quelle pagine vanno poi tolte a mano da menu e link: il plugin non le modifica.', 'lu3g-rimozione-prodotti' ); ?></p>
+						<p><?php esc_html_e( 'Scarica subito "Elenco completo (CSV)": è il backup di indirizzi e dati dei prodotti.', 'lu3g-rimozione-prodotti' ); ?></p>
+					</li>
+					<li>
+						<strong><?php esc_html_e( 'Scegli i redirect', 'lu3g-rimozione-prodotti' ); ?></strong>
+						<p><?php esc_html_e( 'Per un prodotto eliminato senza sostituto, Google consiglia il codice 410 ("rimosso definitivamente"): la pagina esce dall\'indice senza penalizzare il sito. Mandare migliaia di prodotti alla home o a una categoria generica non aiuta, perché Google li tratta come errori.', 'lu3g-rimozione-prodotti' ); ?></p>
+						<p><?php esc_html_e( 'Per le pagine che hanno ancora visite o link da altri siti conviene invece un 301 verso la pagina più vicina: incolla i loro indirizzi nel riquadro "Indirizzi con traffico". Il plugin sceglie da solo la collezione, se resta con prodotti, altrimenti il brand, altrimenti la categoria.', 'lu3g-rimozione-prodotti' ); ?></p>
+						<p><?php esc_html_e( 'I redirect si salvano in Rank Math → Redirezioni, dove puoi vederli e modificarli. Senza Rank Math li gestisce il plugin, che in quel caso deve restare attivo.', 'lu3g-rimozione-prodotti' ); ?></p>
+					</li>
+					<li>
+						<strong><?php esc_html_e( 'Sposta nel cestino', 'lu3g-rimozione-prodotti' ); ?></strong>
+						<p><?php esc_html_e( 'Primo giro consigliato: i prodotti vanno nel cestino e i redirect diventano attivi. Controlla il sito (qualche indirizzo eliminato, le categorie, la ricerca). Se qualcosa non va, "Annulla" rimette tutti i prodotti com\'erano e toglie i redirect creati.', 'lu3g-rimozione-prodotti' ); ?></p>
+					</li>
+					<li>
+						<strong><?php esc_html_e( 'Elimina definitivamente', 'lu3g-rimozione-prodotti' ); ?></strong>
+						<p><?php esc_html_e( 'Quando è tutto a posto, scegli "Elimina definitivamente" nelle impostazioni, salva ed esegui. Con l\'opzione attiva vengono eliminate anche le immagini che nessun altro contenuto usa. Se le immagini sono su S3 con un plugin di offload, vengono tolte anche dal bucket. Questo passo non si può annullare.', 'lu3g-rimozione-prodotti' ); ?></p>
+					</li>
+				</ol>
+				<div class="lu3g-rp-guide__faq">
+					<p><strong><?php esc_html_e( 'Si è interrotto a metà?', 'lu3g-rimozione-prodotti' ); ?></strong> <?php esc_html_e( 'Riapri il lavoro e premi di nuovo il pulsante: riprende dal punto in cui si era fermato. Se il server va in timeout, abbassa "Prodotti per blocco".', 'lu3g-rimozione-prodotti' ); ?></p>
+					<p><strong><?php esc_html_e( 'Un prodotto è in errore?', 'lu3g-rimozione-prodotti' ); ?></strong> <?php esc_html_e( 'Se il redirect non si salva, il prodotto non viene toccato. Il motivo è nella colonna "messaggio" dell\'elenco completo.', 'lu3g-rimozione-prodotti' ); ?></p>
+					<p><strong><?php esc_html_e( 'Dopo la rimozione', 'lu3g-rimozione-prodotti' ); ?></strong> <?php esc_html_e( 'Nelle settimane successive controlla in Search Console le pagine non trovate e il traffico organico. La sitemap di Rank Math si aggiorna da sola.', 'lu3g-rimozione-prodotti' ); ?></p>
+				</div>
+			</div>
+		</details>
 		<?php
 	}
 

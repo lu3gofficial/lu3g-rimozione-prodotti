@@ -107,3 +107,20 @@
 .lu3g-admin .button-primary.lu3g-rp-danger:not([disabled]) { background: var(--l-red); border-color: var(--l-red); }
 .lu3g-rp-checklist { padding-left: 18px; list-style: decimal; }
 .lu3g-rp-delete-job { margin-top: 8px; }
+
+/* Guida */
+.lu3g-rp-guide > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; cursor: pointer; list-style: none; }
+.lu3g-rp-guide > summary::-webkit-details-marker { display: none; }
+.lu3g-rp-guide > summary::before { content: "+"; display: inline-grid; place-items: center; width: 22px; height: 22px; border: 1px solid var(--l-line); border-radius: 50%; font-weight: 600; }
+.lu3g-rp-guide[open] > summary::before { content: "–"; }
+.lu3g-rp-guide > summary h2 { display: inline; margin: 0; font-size: 15px; font-weight: 600; }
+.lu3g-rp-guide__body { margin-top: 16px; max-width: 900px; line-height: 1.6; }
+.lu3g-rp-guide__warn { background: var(--l-amber-bg); border: 1px solid #f0d9b0; border-radius: 8px; padding: 12px 16px; margin-bottom: 18px; }
+.lu3g-rp-guide__warn ul { margin: 6px 0 0 18px; list-style: disc; }
+.lu3g-rp-steps { margin: 0 0 18px 22px; }
+.lu3g-rp-steps > li { margin: 0 0 16px; padding-left: 4px; }
+.lu3g-rp-steps p { margin: 4px 0 0; }
+.lu3g-rp-guide__faq { border-top: 1px solid var(--l-line); padding-top: 12px; }
+.lu3g-rp-guide__faq p { margin: 0 0 8px; }
+.lu3g-rp-guide-link { margin: -6px 0 18px; }
+.lu3g-rp-guide-link a { text-decoration: none; }

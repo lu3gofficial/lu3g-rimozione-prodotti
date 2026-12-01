@@ -388,7 +388,7 @@
 .lu3g-site__head i { flex: none; position: relative; width: 20px; height: 20px; margin-top: 1px; border-radius: 50%; background: #fff; box-shadow: inset 0 0 0 2px #e3a13b; }
 .lu3g-site.is-ok .lu3g-site__head i { background: var(--l-green); box-shadow: none; }
 .lu3g-site.is-ok .lu3g-site__head i::after { content: ""; position: absolute; left: 6px; top: 4px; width: 5px; height: 9px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
-.lu3g-site__form { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; margin: 12px 0 0 32px; }
+.lu3g-site__form { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0 32px; }
 .lu3g-site__progress { margin: 10px 0 0 32px; }
 .lu3g-site__progress small { display: block; margin-top: 6px; color: var(--l-muted); }
 .lu3g-site__progress.is-running .lu3g-bar span { background-image: linear-gradient(45deg, rgba(255,255,255,.18) 25%, transparent 25%, transparent 50%, rgba(255,255,255,.18) 50%, rgba(255,255,255,.18) 75%, transparent 75%), linear-gradient(90deg, var(--l-accent), var(--l-accent-2)); background-size: 18px 18px, 100% 100%; animation: lu3g-stripes 1s linear infinite; }

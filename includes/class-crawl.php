@@ -1,0 +1,378 @@
+<?php
+/**
+ * Controllo pubblico delle immagini sugli altri siti che usano lo stesso bucket.
+ *
+ * Il sito che elimina legge le pagine pubbliche dell'altro sito, come farebbe un visitatore o un motore di ricerca:
+ * parte da robots.txt e dalle sitemap (Rank Math, Yoast, WordPress), apre ogni pagina e i fogli di stile del sito
+ * e cerca indirizzi e nomi di file delle immagini del lavoro. Sull'altro sito non serve installare niente né
+ * dare password. Non vede bozze, pagine private, opzioni non pubblicate e file che nessuna pagina carica.
+ *
+ * Si contattano solo i domini indicati nel lavoro (e il loro www), solo indirizzi pubblici (wp_http_validate_url).
+ * Lo stato del controllo resta in un'opzione per lavoro e sito, così il pannello lo fa avanzare a blocchi.
+ */
+
+defined( 'ABSPATH' ) || exit;
+
+class LU3G_RP_Crawl {
+
+	const MAX_URLS   = 30000; // indirizzi al massimo per sito
+	const MAX_LINKS  = 5000;  // pagine al massimo seguendo i link, se il sito non ha sitemap
+	const PARALLEL   = 6;
+	const BUDGET     = 7;     // secondi per passo
+	const MAX_BODY   = 5242880;
+	const USER_AGENT = 'LU3G Rimozione Prodotti (controllo immagini)';
+
+	private static function option( int $job_id, string $site ): string {
+		return 'lu3g_rp_crawl_' . $job_id . '_' . md5( $site );
+	}
+
+	/** Lo stesso sito (con o senza www)? */
+	private static function same_site( string $url, string $site ): bool {
+		return LU3G_RP_Shared::host( $url ) === $site;
+	}
+
+	/** Indirizzo assoluto a partire da quello della pagina. */
+	private static function absolute( string $href, string $base ): string {
+		$href = trim( html_entity_decode( $href, ENT_QUOTES ) );
+		if ( '' === $href || preg_match( '#^(mailto|tel|javascript|data):#i', $href ) ) {
+			return '';
+		}
+		if ( preg_match( '#^https?://#i', $href ) ) {
+			$url = $href;
+		} elseif ( 0 === strpos( $href, '//' ) ) {
+			$url = (string) wp_parse_url( $base, PHP_URL_SCHEME ) . ':' . $href;
+		} else {
+			$p    = wp_parse_url( $base );
+			$root = $p['scheme'] . '://' . $p['host'] . ( empty( $p['port'] ) ? '' : ':' . $p['port'] );
+			if ( 0 === strpos( $href, '/' ) ) {
+				$url = $root . $href;
+			} else {
+				$dir = preg_replace( '#/[^/]*$#', '/', (string) ( $p['path'] ?? '/' ) );
+				$url = $root . $dir . $href;
+			}
+		}
+		return (string) preg_replace( '/#.*$/', '', $url );
+	}
+
+	/** Indirizzi usabili: pubblici e sullo stesso sito. */
+	private static function allowed( string $url, string $site ): bool {
+		return '' !== $url && self::same_site( $url, $site ) && false !== wp_http_validate_url( $url );
+	}
+
+	/** Prepara il controllo: indice delle immagini del lavoro e prime pagine da leggere. @return array|WP_Error */
+	private static function init_state( array $job, string $site ) {
+		$keys  = array();
+		$names = array();
+		$all   = array();
+		foreach ( array_keys( LU3G_RP_Shared::job_images( (int) $job['id'] ) ) as $aid ) {
+			$url = (string) wp_get_attachment_url( $aid );
+			if ( '' === $url ) {
+				$url = (string) get_post_meta( $aid, '_wp_attached_file', true );
+			}
+			$all[] = (int) $aid;
+			if ( '' === $url ) {
+				continue;
+			}
+			$k                     = LU3G_RP_Shared::key( $url );
+			$keys[ $k ][]          = (int) $aid;
+			$names[ LU3G_RP_Shared::name( $k ) ][] = (int) $aid;
+		}
+		if ( ! $all ) {
+			return new WP_Error( 'lu3g_rp_crawl', 'Il lavoro non ha immagini da controllare.' );
+		}
+
+		// indirizzo di partenza: https, con o senza www (http solo se https non risponde)
+		$base = '';
+		$last = '';
+		foreach ( array( 'https', 'http' ) as $scheme ) {
+			foreach ( array( $site, 'www.' . $site ) as $host ) {
+				$try = $scheme . '://' . $host . '/';
+				if ( false === wp_http_validate_url( $try ) ) {
+					$last = 'indirizzo non pubblico';
+					continue;
+				}
+				$res = wp_safe_remote_get( $try, array( 'timeout' => 20, 'redirection' => 3, 'user-agent' => self::USER_AGENT ) );
+				if ( is_wp_error( $res ) ) {
+					$last = $res->get_error_message();
+					continue;
+				}
+				$code = (int) wp_remote_retrieve_response_code( $res );
+				if ( $code >= 200 && $code < 400 ) {
+					$base = $try;
+					break 2;
+				}
+				$last = 'codice ' . $code;
+			}
+		}
+		if ( '' === $base ) {
+			return new WP_Error( 'lu3g_rp_crawl', 'Il sito ' . $site . ' non risponde (' . $last . '). Controlla di averlo scritto bene.' );
+		}
+		if ( LU3G_RP_Shared::host( $base ) === LU3G_RP_Shared::host( home_url() ) ) {
+			return new WP_Error( 'lu3g_rp_crawl', 'Il sito indicato è questo stesso sito.' );
+		}
+
+		$state = array(
+			'base'   => $base,
+			'keys'   => $keys,
+			'names'  => $names,
+			'all'    => $all,
+			'queue'  => array(),
+			'seen'   => array(),
+			'pos'    => 0,
+			'found'  => array(),
+			'pages'  => 0,
+			'smaps'  => 0, // pagine trovate nelle sitemap
+			'links'  => false,
+			'failed' => 0,
+		);
+		self::enqueue( $state, $base . 'robots.txt', 'robots', $site );
+		foreach ( array( 'sitemap_index.xml', 'wp-sitemap.xml', 'sitemap.xml' ) as $s ) {
+			self::enqueue( $state, $base . $s, 'sitemap', $site );
+		}
+		self::enqueue( $state, $base, 'page', $site );
+		return $state;
+	}
+
+	private static function enqueue( array &$state, string $url, string $type, string $site ): bool {
+		if ( ! self::allowed( $url, $site ) || count( $state['queue'] ) >= self::MAX_URLS ) {
+			return false;
+		}
+		$h = substr( md5( $type . '|' . $url ), 0, 16 );
+		if ( isset( $state['seen'][ $h ] ) ) {
+			return false;
+		}
+		$state['seen'][ $h ] = 1;
+		$state['queue'][]    = array( $url, $type );
+		return true;
+	}
+
+	/** Cerca le immagini del lavoro in un testo (pagina, sitemap, foglio di stile). */
+	private static function match( array &$state, string $body, string $where ): void {
+		$body = str_replace( array( '\\/', '&quot;', '&#039;', '&#39;' ), array( '/', '"', "'", "'" ), $body );
+		if ( ! preg_match_all( '~[^\s"\'()<>,;=\\\\]+?\.(?:jpe?g|png|gif|webp|avif|svg)(?:\.webp)?(?![a-z0-9])~i', $body, $m ) ) {
+			return;
+		}
+		foreach ( array_unique( $m[0] ) as $u ) {
+			$k = LU3G_RP_Shared::key( $u );
+			if ( isset( $state['keys'][ $k ] ) ) {
+				foreach ( $state['keys'][ $k ] as $aid ) {
+					if ( empty( $state['found'][ $aid ] ) || 'esatta' !== $state['found'][ $aid ][0] ) {
+						$state['found'][ $aid ] = array( 'esatta', $where );
+					}
+				}
+				continue;
+			}
+			$n = LU3G_RP_Shared::name( $k );
+			if ( isset( $state['names'][ $n ] ) ) {
+				foreach ( $state['names'][ $n ] as $aid ) {
+					if ( empty( $state['found'][ $aid ] ) ) {
+						$state['found'][ $aid ] = array( 'nome_file', $where );
+					}
+				}
+			}
+		}
+	}
+
+	/** Dove è stata trovata, in breve: percorso della pagina. */
+	private static function where( string $url, string $type ): string {
+		$path = (string) wp_parse_url( $url, PHP_URL_PATH );
+		$q    = (string) wp_parse_url( $url, PHP_URL_QUERY );
+		$path = ( '' === $path ? '/' : $path ) . ( '' !== $q ? '?' . $q : '' );
+		$map  = array( 'sitemap' => 'sitemap ', 'css' => 'foglio di stile ', 'robots' => '' );
+		return ( $map[ $type ] ?? 'pagina ' ) . $path;
+	}
+
+	private static function handle( array &$state, string $site, string $url, string $type, int $code, string $body, string $location, string $ctype ): void {
+		if ( $code >= 300 && $code < 400 && '' !== $location ) {
+			self::enqueue( $state, self::absolute( $location, $url ), $type, $site );
+			return;
+		}
+		if ( $code < 200 || $code >= 300 ) {
+			if ( 'page' === $type || 'css' === $type ) {
+				++$state['failed'];
+			}
+			return;
+		}
+		if ( strlen( $body ) > self::MAX_BODY ) {
+			$body = substr( $body, 0, self::MAX_BODY );
+		}
+
+		if ( 'robots' === $type ) {
+			if ( preg_match_all( '/^\s*sitemap:\s*(\S+)/im', $body, $m ) ) {
+				foreach ( $m[1] as $s ) {
+					self::enqueue( $state, self::absolute( $s, $url ), 'sitemap', $site );
+				}
+			}
+			return;
+		}
+
+		if ( 'sitemap' === $type ) {
+			if ( false === stripos( $body, '<urlset' ) && false === stripos( $body, '<sitemapindex' ) ) {
+				return; // non è una sitemap (es. pagina 404 servita con codice 200)
+			}
+			self::match( $state, $body, self::where( $url, 'sitemap' ) ); // immagini indicate nella sitemap (image:loc)
+			$index = false !== stripos( $body, '<sitemapindex' );
+			if ( preg_match_all( '~<loc>\s*(?:<!\[CDATA\[)?\s*([^<\]\s]+)~i', $body, $m ) ) {
+				foreach ( $m[1] as $loc ) {
+					$loc = self::absolute( $loc, $url );
+					if ( $index ) {
+						self::enqueue( $state, $loc, 'sitemap', $site );
+					} elseif ( ! preg_match( '~\.(?:jpe?g|png|gif|webp|avif|svg)$~i', $loc ) && self::enqueue( $state, $loc, 'page', $site ) ) {
+						++$state['smaps'];
+					}
+				}
+			}
+			return;
+		}
+
+		if ( 'page' === $type && '' !== $ctype && false === stripos( $ctype, 'html' ) ) {
+			return;
+		}
+		++$state['pages'];
+		self::match( $state, $body, self::where( $url, $type ) );
+		if ( 'css' === $type ) {
+			if ( preg_match_all( '~@import\s+(?:url\()?["\']?([^"\')\s;]+\.css[^"\')\s;]*)~i', $body, $m ) ) {
+				foreach ( $m[1] as $href ) {
+					self::enqueue( $state, self::absolute( $href, $url ), 'css', $site );
+				}
+			}
+			return;
+		}
+		// fogli di stile del sito (immagini di sfondo del tema)
+		if ( preg_match_all( '~<link\b[^>]*>~i', $body, $m ) ) {
+			foreach ( $m[0] as $tag ) {
+				if ( preg_match( '~rel=["\']?stylesheet~i', $tag ) && preg_match( '~href=["\']([^"\']+)~i', $tag, $h ) ) {
+					self::enqueue( $state, self::absolute( $h[1], $url ), 'css', $site );
+				}
+			}
+		}
+		// senza sitemap si seguono i link interni
+		if ( $state['links'] && count( $state['queue'] ) < self::MAX_LINKS && preg_match_all( '~<a\b[^>]*href=["\']([^"\'#]+)~i', $body, $m ) ) {
+			foreach ( array_unique( $m[1] ) as $href ) {
+				$link = self::absolute( $href, $url );
+				if ( preg_match( '~/(wp-admin|wp-login\.php|wp-json|feed|xmlrpc\.php)|[?&](add-to-cart|replytocom|s|orderby|filter_[a-z_]+)=|\.(?:jpe?g|png|gif|webp|avif|svg|pdf|zip|xml|mp4|mp3|docx?|xlsx?)$~i', $link ) ) {
+					continue;
+				}
+				self::enqueue( $state, $link, 'page', $site );
+			}
+		}
+	}
+
+	/** Legge più indirizzi insieme. @return array<int,array{0:int,1:string,2:string,3:string}> codice, corpo, location, content-type */
+	private static function fetch( array $urls ): array {
+		$out   = array();
+		$class = class_exists( '\WpOrg\Requests\Requests' ) ? '\WpOrg\Requests\Requests' : ( class_exists( 'Requests' ) ? 'Requests' : '' );
+		if ( '' === $class ) {
+			foreach ( $urls as $i => $url ) {
+				$res       = wp_safe_remote_get( $url, array( 'timeout' => 15, 'redirection' => 0, 'user-agent' => self::USER_AGENT, 'limit_response_size' => self::MAX_BODY ) );
+				$out[ $i ] = is_wp_error( $res ) ? array( 0, '', '', '' ) : array( (int) wp_remote_retrieve_response_code( $res ), (string) wp_remote_retrieve_body( $res ), (string) wp_remote_retrieve_header( $res, 'location' ), (string) wp_remote_retrieve_header( $res, 'content-type' ) );
+			}
+			return $out;
+		}
+		$reqs = array();
+		foreach ( $urls as $i => $url ) {
+			$reqs[ $i ] = array( 'url' => $url, 'type' => 'GET' );
+		}
+		$opts = array(
+			'timeout'          => 15,
+			'connect_timeout'  => 8,
+			'useragent'        => self::USER_AGENT,
+			'follow_redirects' => false,
+			'verify'           => ABSPATH . WPINC . '/certificates/ca-bundle.crt',
+			'headers'          => array( 'Accept' => 'text/html,application/xhtml+xml,application/xml,text/css,*/*;q=0.5' ),
+		);
+		try {
+			$res = $class::request_multiple( $reqs, $opts );
+		} catch ( \Throwable $e ) {
+			$res = array();
+		}
+		foreach ( $urls as $i => $url ) {
+			$r = $res[ $i ] ?? null;
+			if ( ! is_object( $r ) || ! isset( $r->status_code ) ) {
+				$out[ $i ] = array( 0, '', '', '' );
+				continue;
+			}
+			$out[ $i ] = array( (int) $r->status_code, (string) $r->body, (string) ( $r->headers['location'] ?? '' ), (string) ( $r->headers['content-type'] ?? '' ) );
+		}
+		return $out;
+	}
+
+	/**
+	 * Un passo del controllo, chiamato più volte dal pannello. op: start (ricomincia) | step (continua).
+	 * @return array|WP_Error { next, pct, label }
+	 */
+	public static function step( array $job, string $site, string $op ) {
+		if ( ! in_array( $site, LU3G_RP_Shared::sites( (string) $job['settings']['shared_sites'] ), true ) ) {
+			return new WP_Error( 'lu3g_rp_crawl', 'Questo sito non è tra quelli indicati nel lavoro.' );
+		}
+		$id  = (int) $job['id'];
+		$opt = self::option( $id, $site );
+
+		if ( 'start' === $op ) {
+			delete_option( $opt );
+			$state = self::init_state( $job, $site );
+			if ( is_wp_error( $state ) ) {
+				return $state;
+			}
+			update_option( $opt, $state, false );
+			return array( 'next' => 'step', 'pct' => 1, 'label' => 'Collegato a ' . LU3G_RP_Shared::host( $state['base'] ) . ': cerco la sitemap…' );
+		}
+
+		$state = get_option( $opt );
+		if ( ! is_array( $state ) || empty( $state['base'] ) ) {
+			return new WP_Error( 'lu3g_rp_crawl', 'Controllo interrotto: ricomincia.' );
+		}
+
+		$t0 = microtime( true );
+		while ( microtime( true ) - $t0 < self::BUDGET ) {
+			if ( $state['pos'] >= count( $state['queue'] ) ) {
+				// nessuna pagina dalle sitemap: si riparte dalla home seguendo i link
+				if ( ! $state['links'] && 0 === $state['smaps'] ) {
+					$state['links'] = true;
+					self::enqueue( $state, $state['base'], 'page+', $site );
+					continue;
+				}
+				break;
+			}
+			$batch = array_slice( $state['queue'], $state['pos'], self::PARALLEL );
+			$res   = self::fetch( array_column( $batch, 0 ) );
+			foreach ( $batch as $i => $item ) {
+				list( $code, $body, $loc, $ctype ) = $res[ $i ];
+				$type                               = 'page+' === $item[1] ? 'page' : $item[1];
+				self::handle( $state, $site, $item[0], $type, $code, $body, $loc, $ctype );
+			}
+			$state['pos'] += count( $batch );
+		}
+
+		$total = count( $state['queue'] );
+		if ( $state['pos'] < $total || ( ! $state['links'] && 0 === $state['smaps'] ) ) {
+			update_option( $opt, $state, false );
+			return array(
+				'next'  => 'step',
+				'pct'   => min( 99, 2 + (int) floor( 97 * $state['pos'] / max( 1, $total ) ) ),
+				'label' => sprintf( 'Lette %1$s pagine di %2$s%3$s', number_format_i18n( $state['pos'] ), number_format_i18n( $total ), $state['found'] ? ' · ' . number_format_i18n( count( $state['found'] ) ) . ' immagini in uso' : '' ),
+			);
+		}
+
+		// fine: esito per ogni immagine del lavoro
+		$list = array();
+		foreach ( $state['all'] as $aid ) {
+			$f      = $state['found'][ $aid ] ?? null;
+			$list[] = array( $aid, $f ? 1 : 0, $f ? $f[0] : '', $f ? $f[1] : '' );
+		}
+		$note  = sprintf( 'controllo pubblico, %s pagine', number_format_i18n( $state['pages'] ) );
+		$saved = LU3G_RP_Shared::save_result( $id, $site, $list, $note );
+		delete_option( $opt );
+		$warn = '';
+		if ( $state['pages'] < 2 ) {
+			$warn = ' Attenzione: ho letto pochissime pagine, controlla che il sito sia raggiungibile e non protetto.';
+		} elseif ( $total >= self::MAX_URLS || ( $state['links'] && $total >= self::MAX_LINKS ) ) {
+			$warn = ' Il sito è molto grande: ho letto le prime ' . number_format_i18n( $total ) . ' pagine.';
+		}
+		return array(
+			'next'  => '',
+			'pct'   => 100,
+			'label' => sprintf( 'Fatto: lette %1$s pagine, %2$s immagini su %3$s in uso su %4$s.', number_format_i18n( $state['pages'] ), number_format_i18n( $saved['in_use'] ), number_format_i18n( $saved['rows'] ), $site ) . $warn,
+		);
+	}
+}

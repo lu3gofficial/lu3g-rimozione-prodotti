@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.0
+- Il controllo delle immagini sugli altri siti non usa più password: il plugin legge le pagine pubbliche di ogni sito partendo da robots.txt e dalle sitemap (Rank Math, Yoast, WordPress), apre anche i fogli di stile del sito e cerca indirizzi e nomi di file delle immagini del lavoro. Se un sito non ha sitemap segue i link interni. Sugli altri siti non serve installare niente.
+- Il controllo pubblico non vede bozze, pagine private e impostazioni non pubblicate: per quei casi resta la verifica con i file.
+- Tolta la verifica con password applicazione e gli endpoint REST della 0.4.0.
+
 ## 0.4.0
 - Verifica diretta delle immagini sugli altri siti che usano lo stesso bucket: al passo 3 si scrivono utente e password applicazione di un amministratore dell'altro sito e il plugin fa tutto da solo (invio dell'elenco, ricerca, esito salvato nel lavoro). Utente e password non vengono salvati. Sull'altro sito serve il plugin attivo (anche senza WooCommerce). La verifica con i file CSV resta disponibile.
 - La ricerca sugli altri siti copre anche i file del tema attivo e del tema padre (CSS, PHP, JS, JSON…), le descrizioni di categorie, marchi e altre tassonomie e i commenti, oltre a contenuti, campi personalizzati, opzioni e WP Offload Media.

@@ -1,4 +1,4 @@
-/* LU3G Rimozione Prodotti – passi senza ricaricare la pagina, lavori a blocchi, verifica diretta sugli altri siti */
+/* LU3G Rimozione Prodotti – passi senza ricaricare la pagina, lavori a blocchi, controllo pubblico degli altri siti */
 ( function () {
 	'use strict';
 
@@ -238,34 +238,24 @@
 		btn.addEventListener( 'click', function () {
 			var card = btn.closest( '.lu3g-site' );
 			var runner = btn.closest( '.lu3g-rp-runner' );
-			var user = card.querySelector( '[data-remote=user]' ).value.trim();
-			var pass = card.querySelector( '[data-remote=pass]' ).value.trim();
 			var prog = card.querySelector( '.lu3g-site__progress' );
 			var bar = prog.querySelector( '.lu3g-bar span' );
 			var txt = prog.querySelector( 'small' );
-			if ( ! user || ! pass ) {
-				prog.hidden = false;
-				txt.textContent = 'Scrivi utente e password applicazione.';
-				return;
-			}
 			btn.disabled = true;
 			prog.hidden = false;
-			prog.classList.remove( 'is-failed' );
+			prog.classList.remove( 'is-failed', 'is-done' );
 			prog.classList.add( 'is-running' );
+			bar.style.width = '0%';
 			txt.textContent = 'Collegamento a ' + card.getAttribute( 'data-site' ) + '…';
-			var state = {};
 			var retries = 0;
 			busyOn();
 			( function next( op ) {
 				var body = new FormData();
-				body.append( 'action', 'lu3g_rp_remote' );
+				body.append( 'action', 'lu3g_rp_crawl' );
 				body.append( 'nonce', LU3G_RP.nonce );
 				body.append( 'id', runner.getAttribute( 'data-id' ) );
 				body.append( 'site', card.getAttribute( 'data-site' ) );
-				body.append( 'user', user );
-				body.append( 'pass', pass );
 				body.append( 'op', op );
-				body.append( 'state', JSON.stringify( state ) );
 				fetch( LU3G_RP.ajax, { method: 'POST', credentials: 'same-origin', body: body } ).then( function ( r ) {
 					return r.json();
 				} ).then( function ( res ) {
@@ -275,18 +265,19 @@
 						throw err;
 					}
 					retries = 0;
-					state = res.data;
-					bar.style.width = ( state.pct || 0 ) + '%';
-					txt.textContent = state.label || '';
-					if ( state.next ) {
-						next( state.next );
+					var d = res.data;
+					bar.style.width = ( d.pct || 0 ) + '%';
+					txt.textContent = d.label || '';
+					if ( d.next ) {
+						next( d.next );
 					} else {
 						prog.classList.remove( 'is-running' );
 						prog.classList.add( 'is-done' );
 						busyOff();
-						setTimeout( refresh, 1200 );
+						setTimeout( refresh, 2500 );
 					}
 				} ).catch( function ( e ) {
+					// errore di rete o del server: il controllo riprende da dove era (lo stato è sul server)
 					if ( ! e.fatal && retries < 3 && 'start' !== op ) {
 						retries++;
 						txt.textContent = 'Nuovo tentativo (' + retries + '/3)…';

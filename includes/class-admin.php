@@ -26,7 +26,7 @@ class LU3G_RP_Admin {
 			add_action( 'admin_post_lu3g_rp_' . $a, array( __CLASS__, 'handle_' . $a ) );
 		}
 		add_action( 'wp_ajax_lu3g_rp_step', array( __CLASS__, 'ajax_step' ) );
-		add_action( 'wp_ajax_lu3g_rp_remote', array( __CLASS__, 'ajax_remote' ) );
+		add_action( 'wp_ajax_lu3g_rp_crawl', array( __CLASS__, 'ajax_crawl' ) );
 		add_filter( 'plugin_action_links_' . plugin_basename( LU3G_RP_FILE ), array( __CLASS__, 'action_links' ) );
 	}
 
@@ -312,8 +312,8 @@ class LU3G_RP_Admin {
 		wp_send_json_success( $res );
 	}
 
-	/** Verifica diretta su un altro sito: un passo per chiamata (le credenziali arrivano ogni volta e non si salvano). */
-	public static function ajax_remote(): void {
+	/** Controllo pubblico di un altro sito: un passo per chiamata, lo stato resta sul server. */
+	public static function ajax_crawl(): void {
 		if ( ! current_user_can( self::cap() ) || ! check_ajax_referer( 'lu3g_rp_step', 'nonce', false ) ) {
 			wp_send_json_error( array( 'error' => 'Sessione scaduta o permessi insufficienti: ricarica la pagina.' ), 403 );
 		}
@@ -322,16 +322,12 @@ class LU3G_RP_Admin {
 			wp_send_json_error( array( 'error' => 'Lavoro non trovato o già completato.' ) );
 		}
 		if ( function_exists( 'set_time_limit' ) ) {
-			@set_time_limit( 180 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors
+			@set_time_limit( 120 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors
 		}
-		$p     = wp_unslash( $_POST ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
-		$state = json_decode( (string) ( $p['state'] ?? '{}' ), true );
-		$res   = LU3G_RP_Remote::step(
+		$res = LU3G_RP_Crawl::step(
 			$job,
-			LU3G_RP_Shared::host( sanitize_text_field( (string) ( $p['site'] ?? '' ) ) ),
-			array( sanitize_user( (string) ( $p['user'] ?? '' ) ), preg_replace( '/[^A-Za-z0-9 ]/', '', (string) ( $p['pass'] ?? '' ) ) ),
-			sanitize_key( (string) ( $p['op'] ?? '' ) ),
-			is_array( $state ) ? $state : array()
+			LU3G_RP_Shared::host( sanitize_text_field( wp_unslash( (string) ( $_POST['site'] ?? '' ) ) ) ),
+			'start' === ( $_POST['op'] ?? '' ) ? 'start' : 'step'
 		);
 		if ( is_wp_error( $res ) ) {
 			wp_send_json_error( array( 'error' => $res->get_error_message() ) );
@@ -818,7 +814,7 @@ class LU3G_RP_Admin {
 			<?php if ( $saved && $images && $shared && LU3G_RP_Shared::sites( (string) $s['shared_sites'] ) ) : ?>
 				<div class="lu3g-sub">
 					<h4 class="lu3g-h4">Verifica sugli altri siti</h4>
-					<p class="lu3g-help lu3g-help--lead">Su ogni sito serve questo plugin attivo (si installa da LU3G Hub, lì non serve WooCommerce) e una <b>password applicazione</b> di un amministratore: Utenti → Profilo → Password applicazione. Utente e password non vengono salvati; la password si può revocare quando hai finito.</p>
+					<p class="lu3g-help lu3g-help--lead">Il plugin legge le pagine pubbliche di ogni sito partendo dalla sitemap, insieme ai fogli di stile del tema, e cerca indirizzi e nomi di file delle immagini. Sugli altri siti non serve installare niente né dare password. Non vede bozze, pagine private o impostazioni non pubblicate: se un sito ne usa, controllalo anche con i file.</p>
 					<div class="lu3g-sites">
 					<?php
 					foreach ( LU3G_RP_Shared::status( $job ) as $site => $st ) {
@@ -829,14 +825,12 @@ class LU3G_RP_Admin {
 							<div class="lu3g-site__head">
 								<i aria-hidden="true"></i>
 								<div><b><?php echo esc_html( $site ); ?></b>
-									<small><?php echo $ok ? esc_html( sprintf( 'Verificato il %1$s: %2$s immagini, %3$s in uso là (non verranno eliminate).', mysql2date( 'd/m/Y H:i', $st['date'] ), number_format_i18n( $st['verified'] ), number_format_i18n( $st['in_use'] ) ) ) : esc_html( $st['date'] ? sprintf( 'Esito incompleto: %1$s di %2$s immagini. Ripeti la verifica.', number_format_i18n( $st['verified'] ), number_format_i18n( $st['total'] ) ) : 'Da verificare.' ); ?></small>
+									<small><?php echo $ok ? esc_html( sprintf( 'Verificato il %1$s (%4$s): %2$s immagini, %3$s in uso là (non verranno eliminate).', mysql2date( 'd/m/Y H:i', $st['date'] ), number_format_i18n( $st['verified'] ), number_format_i18n( $st['in_use'] ), $st['file'] ) ) : esc_html( $st['date'] ? sprintf( 'Esito incompleto: %1$s di %2$s immagini. Ripeti la verifica.', number_format_i18n( $st['verified'] ), number_format_i18n( $st['total'] ) ) : 'Da verificare.' ); ?></small>
 								</div>
 							</div>
 							<?php if ( 'done' !== $job['status'] ) : ?>
 							<div class="lu3g-site__form">
-								<input type="text" class="lu3g-input" data-remote="user" placeholder="Utente amministratore" autocomplete="off">
-								<input type="password" class="lu3g-input" data-remote="pass" placeholder="Password applicazione" autocomplete="new-password">
-								<button type="button" class="lu3g-btn <?php echo $ok ? '' : 'lu3g-btn--primary'; ?>" data-remote-go><?php echo $ok ? 'Verifica di nuovo' : 'Verifica ora'; ?></button>
+								<button type="button" class="lu3g-btn <?php echo $ok ? '' : 'lu3g-btn--primary'; ?>" data-remote-go><?php echo $ok ? 'Controlla di nuovo' : 'Controlla il sito'; ?></button>
 							</div>
 							<div class="lu3g-site__progress" hidden><div class="lu3g-bar"><span style="width:0%"></span></div><small></small></div>
 							<?php endif; ?>
@@ -858,7 +852,7 @@ class LU3G_RP_Admin {
 					?>
 					</div>
 					<details class="lu3g-more">
-						<summary>Senza password applicazione: verifica con i file</summary>
+						<summary>Controllo completo con i file (anche bozze e impostazioni)</summary>
 						<ol class="lu3g-flow">
 							<li><span class="lu3g-flow__n">a</span><div><b>Scarica l'elenco</b> <a class="lu3g-btn" href="<?php echo esc_url( self::export_url( array( 'job' => $id, 'kind' => 'shared' ) ) ); ?>"><?php self::icon( 'download' ); ?>Immagini da verificare (CSV)</a></div></li>
 							<li><span class="lu3g-flow__n">b</span><div><b>Sull'altro sito</b><p>LU3G → Rimozione prodotti → Verifica immagini: carica il file e scarica l'esito.</p></div></li>

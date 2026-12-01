@@ -819,6 +819,7 @@ class LU3G_RP_Admin {
 					<?php
 					foreach ( LU3G_RP_Shared::status( $job ) as $site => $st ) {
 						$ok     = $st['verified'] >= $st['total'];
+						$part   = LU3G_RP_Crawl::progress( $id, $site );
 						$in_use = $ok ? LU3G_RP_Shared::in_use_list( $id, $site ) : array();
 						?>
 						<div class="lu3g-site <?php echo $ok ? 'is-ok' : ''; ?>" data-site="<?php echo esc_attr( $site ); ?>">
@@ -830,9 +831,15 @@ class LU3G_RP_Admin {
 							</div>
 							<?php if ( 'done' !== $job['status'] ) : ?>
 							<div class="lu3g-site__form">
-								<button type="button" class="lu3g-btn <?php echo $ok ? '' : 'lu3g-btn--primary'; ?>" data-remote-go><?php echo $ok ? 'Controlla di nuovo' : 'Controlla il sito'; ?></button>
+								<?php if ( $part ) : ?>
+									<button type="button" class="lu3g-btn lu3g-btn--primary" data-remote-go data-op="step">Riprendi il controllo</button>
+									<button type="button" class="lu3g-btn lu3g-btn--ghost" data-remote-go data-op="start">Ricomincia da capo</button>
+								<?php else : ?>
+									<button type="button" class="lu3g-btn <?php echo $ok ? '' : 'lu3g-btn--primary'; ?>" data-remote-go data-op="start"><?php echo $ok ? 'Controlla di nuovo' : 'Controlla il sito'; ?></button>
+								<?php endif; ?>
 							</div>
-							<div class="lu3g-site__progress" hidden><div class="lu3g-bar"><span style="width:0%"></span></div><small></small></div>
+							<?php $pct = $part ? min( 99, 2 + (int) floor( 97 * $part['pos'] / max( 1, $part['total'] ) ) ) : 0; ?>
+							<div class="lu3g-site__progress <?php echo $part ? 'is-paused' : ''; ?>" <?php echo $part ? '' : 'hidden'; ?>><div class="lu3g-bar"><span style="width:<?php echo (int) $pct; ?>%"></span></div><small><?php echo $part ? esc_html( sprintf( 'Controllo fermato il %1$s: lette %2$s pagine di %3$s%4$s. Riprende da qui.', wp_date( 'd/m/Y H:i', $part['updated'] ? $part['updated'] : time() ), number_format_i18n( $part['pos'] ), number_format_i18n( $part['total'] ), $part['found'] ? ', ' . number_format_i18n( $part['found'] ) . ' immagini in uso finora' : '' ) ) : ''; ?></small></div>
 							<?php endif; ?>
 							<?php if ( $in_use ) : ?>
 								<details class="lu3g-more"><summary>Immagini in uso su <?php echo esc_html( $site ); ?> (<?php echo esc_html( number_format_i18n( $st['in_use'] ) ); ?>)</summary>

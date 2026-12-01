@@ -26,6 +26,26 @@ class LU3G_RP_Crawl {
 		return 'lu3g_rp_crawl_' . $job_id . '_' . md5( $site );
 	}
 
+	/** Controllo interrotto da riprendere: lette, totale, immagini in uso, ultimo passo. */
+	public static function progress( int $job_id, string $site ): ?array {
+		$state = get_option( self::option( $job_id, $site ) );
+		if ( ! is_array( $state ) || empty( $state['base'] ) ) {
+			return null;
+		}
+		return array(
+			'pos'     => (int) $state['pos'],
+			'total'   => count( $state['queue'] ),
+			'found'   => count( $state['found'] ),
+			'updated' => (int) ( $state['updated'] ?? 0 ),
+		);
+	}
+
+	/** Toglie i controlli lasciati a metà di un lavoro. */
+	public static function forget( int $job_id ): void {
+		global $wpdb;
+		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like( 'lu3g_rp_crawl_' . $job_id . '_' ) . '%' ) );
+	}
+
 	/** Lo stesso sito (con o senza www)? */
 	private static function same_site( string $url, string $site ): bool {
 		return LU3G_RP_Shared::host( $url ) === $site;
@@ -314,14 +334,22 @@ class LU3G_RP_Crawl {
 			if ( is_wp_error( $state ) ) {
 				return $state;
 			}
+			$state['updated'] = time();
 			update_option( $opt, $state, false );
 			return array( 'next' => 'step', 'pct' => 1, 'label' => 'Collegato a ' . LU3G_RP_Shared::host( $state['base'] ) . ': cerco la sitemap…' );
 		}
 
 		$state = get_option( $opt );
 		if ( ! is_array( $state ) || empty( $state['base'] ) ) {
-			return new WP_Error( 'lu3g_rp_crawl', 'Controllo interrotto: ricomincia.' );
+			return new WP_Error( 'lu3g_rp_crawl', 'Non c\'è un controllo da riprendere: premi "Controlla il sito".' );
 		}
+
+		// una sola scheda alla volta sullo stesso controllo
+		$lock = 'lu3g_rp_crawl_lock_' . md5( $opt );
+		if ( get_transient( $lock ) ) {
+			return new WP_Error( 'lu3g_rp_crawl', 'Il controllo di questo sito è già in corso (forse in un\'altra scheda). Aspetta un minuto e riprendi.' );
+		}
+		set_transient( $lock, 1, 60 );
 
 		$t0 = microtime( true );
 		while ( microtime( true ) - $t0 < self::BUDGET ) {
@@ -344,8 +372,10 @@ class LU3G_RP_Crawl {
 			$state['pos'] += count( $batch );
 		}
 
+		delete_transient( $lock );
 		$total = count( $state['queue'] );
 		if ( $state['pos'] < $total || ( ! $state['links'] && 0 === $state['smaps'] ) ) {
+			$state['updated'] = time();
 			update_option( $opt, $state, false );
 			return array(
 				'next'  => 'step',

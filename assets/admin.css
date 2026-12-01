@@ -410,3 +410,5 @@
 @media (max-width: 782px) { .lu3g-rp.is-loading::before { top: 46px; } }
 @media (prefers-reduced-motion: reduce) { .lu3g-rp.is-loading::before { animation: none; } }
 .lu3g-rp [tabindex="-1"]:focus { outline: none; }
+.lu3g-site__progress.is-paused .lu3g-bar span { background: #a1a1aa; }
+.lu3g-site__form .lu3g-btn--ghost { box-shadow: none; }

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.1
+- Il controllo pubblico degli altri siti riprende dal punto in cui si era fermato (pagina chiusa, connessione caduta, errore del server): la scheda del sito mostra quante pagine sono già state lette e i pulsanti "Riprendi il controllo" e "Ricomincia da capo". Funziona anche per i controlli avviati con la 0.5.0.
+- Lo stesso controllo non può girare in due schede insieme. Più tentativi automatici sugli errori di rete.
+- Togliendo un lavoro si cancellano anche i controlli lasciati a metà.
+
 ## 0.5.0
 - Il controllo delle immagini sugli altri siti non usa più password: il plugin legge le pagine pubbliche di ogni sito partendo da robots.txt e dalle sitemap (Rank Math, Yoast, WordPress), apre anche i fogli di stile del sito e cerca indirizzi e nomi di file delle immagini del lavoro. Se un sito non ha sitemap segue i link interni. Sugli altri siti non serve installare niente.
 - Il controllo pubblico non vede bozze, pagine private e impostazioni non pubblicate: per quei casi resta la verifica con i file.

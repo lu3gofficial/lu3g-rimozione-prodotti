@@ -241,12 +241,23 @@
 			var prog = card.querySelector( '.lu3g-site__progress' );
 			var bar = prog.querySelector( '.lu3g-bar span' );
 			var txt = prog.querySelector( 'small' );
-			btn.disabled = true;
+			var buttons = card.querySelectorAll( '[data-remote-go]' );
+			var first = btn.getAttribute( 'data-op' ) || 'start';
+			if ( 'start' === first && card.querySelector( '[data-op=step]' ) && ! window.confirm( 'Ricominciare da capo? Le pagine già lette andranno rilette.' ) ) {
+				return;
+			}
+			buttons.forEach( function ( b ) {
+				b.disabled = true;
+			} );
 			prog.hidden = false;
-			prog.classList.remove( 'is-failed', 'is-done' );
+			prog.classList.remove( 'is-failed', 'is-done', 'is-paused' );
 			prog.classList.add( 'is-running' );
-			bar.style.width = '0%';
-			txt.textContent = 'Collegamento a ' + card.getAttribute( 'data-site' ) + '…';
+			if ( 'start' === first ) {
+				bar.style.width = '0%';
+				txt.textContent = 'Collegamento a ' + card.getAttribute( 'data-site' ) + '…';
+			} else {
+				txt.textContent = 'Riprendo il controllo…';
+			}
 			var retries = 0;
 			busyOn();
 			( function next( op ) {
@@ -277,10 +288,10 @@
 						setTimeout( refresh, 2500 );
 					}
 				} ).catch( function ( e ) {
-					// errore di rete o del server: il controllo riprende da dove era (lo stato è sul server)
-					if ( ! e.fatal && retries < 3 && 'start' !== op ) {
+					// errore di rete o del server: lo stato è sul server, si riprova e poi si può riprendere
+					if ( ! e.fatal && retries < 5 && 'start' !== op ) {
 						retries++;
-						txt.textContent = 'Nuovo tentativo (' + retries + '/3)…';
+						txt.textContent = 'Nuovo tentativo (' + retries + '/5)…';
 						setTimeout( function () {
 							next( op );
 						}, 3000 * retries );
@@ -288,11 +299,17 @@
 					}
 					prog.classList.remove( 'is-running' );
 					prog.classList.add( 'is-failed' );
-					txt.textContent = e.message;
-					btn.disabled = false;
+					txt.textContent = e.message + ( 'start' !== op ? ' Puoi riprendere da qui.' : '' );
+					if ( 'start' !== op ) {
+						btn.setAttribute( 'data-op', 'step' );
+						btn.textContent = 'Riprendi il controllo';
+					}
+					buttons.forEach( function ( b ) {
+						b.disabled = false;
+					} );
 					busyOff();
 				} );
-			} )( 'start' );
+			} )( first );
 		} );
 	}
 

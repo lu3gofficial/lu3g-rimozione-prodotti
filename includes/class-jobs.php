@@ -87,6 +87,7 @@ class LU3G_RP_Jobs {
 		global $wpdb;
 		$wpdb->delete( LU3G_RP_DB::items(), array( 'job_id' => $id ), array( '%d' ) );
 		$wpdb->delete( LU3G_RP_DB::shared(), array( 'job_id' => $id ), array( '%d' ) );
+		LU3G_RP_Crawl::forget( $id );
 		$wpdb->delete( LU3G_RP_DB::jobs(), array( 'id' => $id ), array( '%d' ) );
 	}
 

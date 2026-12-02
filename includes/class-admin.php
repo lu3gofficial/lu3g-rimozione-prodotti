@@ -818,7 +818,8 @@ class LU3G_RP_Admin {
 					<p class="lu3g-help lu3g-help--lead">Sugli altri siti non serve installare niente né dare password. Il <b>controllo rapido</b> legge i contenuti dall'API pubblica di WordPress (pagine, prodotti, libreria media, categorie, commenti) e apre la home e una pagina per tipo. Il controllo <b>pagina per pagina</b> apre ogni pagina della sitemap come un visitatore: è più lento ma vede anche i campi mostrati dai modelli del tema (es. JetEngine). Se fai tutti e due, un'immagine resta se almeno uno la trova. Nessuno dei due vede bozze o pagine private: per quelle c'è il controllo con i file.</p>
 					<div class="lu3g-sites">
 					<?php
-					foreach ( LU3G_RP_Shared::status( $job ) as $site => $st ) {
+					$all_st = LU3G_RP_Shared::status( $job );
+					foreach ( $all_st as $site => $st ) {
 						$ok     = $st['verified'] >= $st['total'];
 						$part   = LU3G_RP_Crawl::progress( $id, $site );
 						$in_use = $ok ? LU3G_RP_Shared::in_use_list( $id, $site ) : array();
@@ -827,7 +828,14 @@ class LU3G_RP_Admin {
 							<div class="lu3g-site__head">
 								<i aria-hidden="true"></i>
 								<div><b><?php echo esc_html( $site ); ?></b>
-									<small><?php echo $ok ? esc_html( sprintf( 'Verificato il %1$s (%4$s): %2$s immagini, %3$s in uso là (non verranno eliminate).', mysql2date( 'd/m/Y H:i', $st['date'] ), number_format_i18n( $st['verified'] ), number_format_i18n( $st['in_use'] ), $st['file'] ) ) : esc_html( $st['date'] ? sprintf( 'Esito incompleto: %1$s di %2$s immagini. Ripeti la verifica.', number_format_i18n( $st['verified'] ), number_format_i18n( $st['total'] ) ) : 'Da verificare.' ); ?></small>
+									<?php if ( $ok ) : ?>
+										<span class="lu3g-site__result <?php echo $st['in_use'] ? 'has-used' : ''; ?>"><?php echo esc_html( LU3G_RP_Shared::outcome_text( $st['total'], $st['in_use'], $site ) ); ?></span>
+										<small><?php echo esc_html( LU3G_RP_Shared::outcome_meta( $st['file'], $st['date'] ) ); ?></small>
+									<?php elseif ( $st['date'] ) : ?>
+										<span class="lu3g-site__result">Esito incompleto: controllate <?php echo esc_html( number_format_i18n( $st['verified'] ) ); ?> immagini su <?php echo esc_html( number_format_i18n( $st['total'] ) ); ?>. Ripeti il controllo.</span>
+									<?php else : ?>
+										<small>Da controllare: scegli uno dei controlli qui sotto.</small>
+									<?php endif; ?>
 								</div>
 							</div>
 							<?php if ( 'done' !== $job['status'] ) : ?>
@@ -860,6 +868,17 @@ class LU3G_RP_Admin {
 					}
 					?>
 					</div>
+					<?php
+					$all_ok = (bool) $all_st;
+					foreach ( $all_st as $st ) {
+						$all_ok = $all_ok && $st['verified'] >= $st['total'];
+					}
+					if ( $all_ok ) {
+						$first = reset( $all_st );
+						$kept  = count( LU3G_RP_Shared::protected_ids( $id ) );
+						echo '<p class="lu3g-sites__total' . ( $kept ? ' has-used' : '' ) . '">' . esc_html( LU3G_RP_Shared::overall_text( (int) $first['total'], $kept ) ) . '</p>';
+					}
+					?>
 					<details class="lu3g-more">
 						<summary>Controllo completo con i file (anche bozze e impostazioni)</summary>
 						<ol class="lu3g-flow">

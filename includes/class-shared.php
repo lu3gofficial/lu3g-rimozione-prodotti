@@ -202,6 +202,39 @@ class LU3G_RP_Shared {
 		return array( 'site' => $site, 'rows' => $n, 'in_use' => $in_use );
 	}
 
+	/** Esito in parole semplici per un sito. */
+	public static function outcome_text( int $total, int $in_use, string $site ): string {
+		if ( 0 === $in_use ) {
+			return 1 === $total ? sprintf( 'L\'immagine non è usata su %s.', $site ) : sprintf( 'Nessuna delle %1$s immagini è usata su %2$s.', number_format_i18n( $total ), $site );
+		}
+		if ( $in_use >= $total ) {
+			return 1 === $total ? sprintf( 'L\'immagine è usata su %s: verrà tenuta.', $site ) : sprintf( 'Tutte le %1$s immagini sono usate su %2$s: verranno tenute.', number_format_i18n( $total ), $site );
+		}
+		return 1 === $in_use ? sprintf( '1 immagine su %1$s è usata su %2$s: verrà tenuta.', number_format_i18n( $total ), $site ) : sprintf( '%1$s immagini su %2$s sono usate su %3$s: verranno tenute.', number_format_i18n( $in_use ), number_format_i18n( $total ), $site );
+	}
+
+	/** Esito di tutti i siti insieme: quante immagini restano e quante si possono eliminare. */
+	public static function overall_text( int $total, int $kept ): string {
+		$del = $total - $kept;
+		if ( 0 === $kept ) {
+			return 1 === $total ? 'In totale: l\'immagine non è usata su nessun altro sito e si potrà eliminare, se non serve ad altri prodotti di questo sito.' : sprintf( 'In totale: nessuna delle %s immagini è usata sugli altri siti, si potranno eliminare tutte (tranne quelle che servono ad altri prodotti di questo sito).', number_format_i18n( $total ) );
+		}
+		if ( 0 === $del ) {
+			return 1 === $total ? 'In totale: l\'immagine è usata su un altro sito e verrà tenuta.' : sprintf( 'In totale: tutte le %s immagini sono usate su altri siti e verranno tenute.', number_format_i18n( $total ) );
+		}
+		return sprintf( 'In totale: %1$s verranno tenute perché usate su altri siti, %2$s si potranno eliminare (tranne quelle che servono ad altri prodotti di questo sito).', 1 === $kept ? '1 immagine' : number_format_i18n( $kept ) . ' immagini', 1 === $del ? '1' : number_format_i18n( $del ) );
+	}
+
+	/** Come è stato fatto il controllo e quando, per la riga sotto l'esito. */
+	public static function outcome_meta( string $label, string $date ): string {
+		$when = mysql2date( 'd/m/Y', $date ) . ' alle ' . mysql2date( 'H:i', $date );
+		if ( 0 === strpos( $label, 'controllo ' ) ) {
+			$parts = explode( ', ', $label, 2 );
+			return ucfirst( $parts[0] ) . ' del ' . $when . ( isset( $parts[1] ) ? ' · letti ' . $parts[1] : '' ) . '.';
+		}
+		return 'Esito caricato il ' . $when . ( '' !== $label ? ' (' . $label . ')' : '' ) . '.';
+	}
+
 	/** Immagini in uso su un sito, per l'elenco nel lavoro. */
 	public static function in_use_list( int $job_id, string $site, int $limit = 30 ): array {
 		global $wpdb;

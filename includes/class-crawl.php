@@ -481,7 +481,8 @@ class LU3G_RP_Crawl {
 			$f      = $state['found'][ $aid ] ?? null;
 			$list[] = array( $aid, $f ? 1 : 0, $f ? $f[0] : '', $f ? $f[1] : '' );
 		}
-		$read = empty( $state['rest'] ) ? sprintf( '%s pagine', number_format_i18n( $state['pages'] ) ) : sprintf( '%1$s contenuti e %2$s pagine', number_format_i18n( $state['items'] ), number_format_i18n( $state['pages'] ) );
+		$pg   = 1 === (int) $state['pages'] ? '1 pagina' : number_format_i18n( $state['pages'] ) . ' pagine';
+		$read = empty( $state['rest'] ) ? $pg : ( 1 === (int) $state['items'] ? '1 contenuto' : number_format_i18n( $state['items'] ) . ' contenuti' ) . ' e ' . $pg;
 		$kind = empty( $state['rest'] ) ? 'pagina per pagina' : 'rapido';
 
 		// fatto anche l'altro controllo: un'immagine resta in uso se almeno uno dei due l'ha trovata
@@ -512,7 +513,7 @@ class LU3G_RP_Crawl {
 		return array(
 			'next'  => '',
 			'pct'   => 100,
-			'label' => sprintf( 'Fatto: letti %1$s, %2$s immagini su %3$s in uso su %4$s.', $read, number_format_i18n( $saved['in_use'] ), number_format_i18n( $saved['rows'] ), $site ) . $warn,
+			'label' => 'Fatto. ' . LU3G_RP_Shared::outcome_text( (int) $saved['rows'], (int) $saved['in_use'], $site ) . ' Letti ' . $read . '.' . $warn,
 		);
 	}
 }

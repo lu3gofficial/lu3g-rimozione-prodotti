@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.3
+- Esiti dei controlli più chiari: per ogni sito una frase su quali immagini sono usate lì e verranno tenute, sotto il tipo di controllo, la data e cosa è stato letto.
+- Quando tutti i siti sono controllati, un riepilogo dice quante immagini verranno tenute e quante si potranno eliminare.
+
 ## 0.6.2
 - Con più siti controllati insieme, il riquadro si aggiorna solo quando tutti i controlli sono finiti: la fine del primo non interrompe più gli altri.
 

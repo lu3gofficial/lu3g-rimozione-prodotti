@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.0
+- Elenco completo dei prodotti (CSV) più chiaro: colonne con nomi in italiano, esito in parole ("Da rimuovere", "Escluso", "Nel cestino", "Eliminato", "Errore") con cosa succede al prodotto, stato sul sito e "Visibile oggi", e per l'indirizzo cosa succederà ("301: rimanda alla categoria Tessuti", "410: pagina rimossa, Google la toglie dai risultati"). Le varianti sono indicate come tali; i prodotti esclusi non hanno indirizzo né immagini.
+- Separatore punto e virgola (Excel in italiano apre le colonne già divise) anche per l'elenco delle immagini eliminate; nomi file come "lavoro-7-elenco-prodotti-20261202-1121.csv". Il file dei redirect resta con la virgola.
+
 ## 0.6.3
 - Esiti dei controlli più chiari: per ogni sito una frase su quali immagini sono usate lì e verranno tenute, sotto il tipo di controllo, la data e cosa è stato letto.
 - Quando tutti i siti sono controllati, un riepilogo dice quante immagini verranno tenute e quante si potranno eliminare.

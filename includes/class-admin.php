@@ -672,6 +672,7 @@ class LU3G_RP_Admin {
 						<div><strong><?php echo esc_html( number_format_i18n( (int) ( $sum['images'] ?? 0 ) ) ); ?></strong><span>Con immagini</span></div>
 					</div>
 					<a class="lu3g-btn <?php echo $state['downloaded'] ? '' : 'lu3g-btn--primary'; ?>" href="<?php echo esc_url( self::export_url( array( 'job' => $id, 'kind' => 'items' ) ) ); ?>" data-reload><?php self::icon( 'download' ); ?>Scarica l'elenco completo (CSV)</a>
+					<p class="lu3g-help">Si apre con Excel con le colonne già separate. Una riga per ogni ID del tuo file: esito (da rimuovere o escluso e perché), se oggi è visibile, indirizzo e cosa succederà a quell'indirizzo (redirect 301 e verso quale pagina, oppure 410).</p>
 				</div>
 				<div>
 					<?php

@@ -526,20 +526,38 @@ class LU3G_RP_Jobs {
 		}
 		$s     = $job['settings'];
 		$items = LU3G_RP_DB::items();
-		$name  = 'redirect' === $kind ? 'redirect' : ( 'images' === $kind ? 'immagini-eliminate' : 'prodotti' );
+		$name  = 'redirect' === $kind ? 'redirect' : ( 'images' === $kind ? 'immagini-eliminate' : 'elenco-prodotti' );
 		nocache_headers();
 		header( 'Content-Type: text/csv; charset=utf-8' );
-		header( 'Content-Disposition: attachment; filename="lu3g-rimozione-' . $job_id . '-' . $name . '-' . gmdate( 'Ymd-His' ) . '.csv"' );
+		header( 'Content-Disposition: attachment; filename="lavoro-' . $job_id . '-' . $name . '-' . wp_date( 'Ymd-Hi' ) . '.csv"' );
+		$sep = 'redirect' === $kind ? ',' : ';'; // punto e virgola: Excel in italiano apre le colonne già separate
 		$out = fopen( 'php://output', 'w' ); // phpcs:ignore WordPress.WP.AlternativeFunctions
 		fwrite( $out, "\xEF\xBB\xBF" ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- BOM per Excel
 
 		if ( 'redirect' === $kind ) {
 			fputcsv( $out, array( 'origine', 'destinazione', 'codice' ), ',', '"', '\\' );
 		} elseif ( 'images' === $kind ) {
-			fputcsv( $out, array( 'prodotto_id', 'allegato_id', 'file' ), ',', '"', '\\' );
+			fputcsv( $out, array( 'ID prodotto', 'ID immagine', 'File eliminato' ), $sep, '"', '\\' );
 		} else {
-			fputcsv( $out, array( 'ID', 'riga file', 'stato', 'stato post', 'tipo', 'titolo', 'SKU', 'indirizzo', 'brand', 'collezione', 'categoria', 'immagini (ID)', 'redirect', 'destinazione', 'riferimento redirect', 'messaggio' ), ',', '"', '\\' );
+			fputcsv( $out, array( 'ID', 'Riga del tuo file', 'Esito', 'Cosa succede al prodotto', 'Stato sul sito', 'Visibile oggi', 'Titolo', 'SKU', 'Indirizzo del prodotto', 'Dopo la rimozione l\'indirizzo', 'Rimanda a', 'Brand', 'Collezione', 'Categoria', 'Numero immagini', 'ID immagini', 'Note' ), $sep, '"', '\\' );
 		}
+		$esito = array(
+			'new'         => array( 'Anteprima non finita', 'Ancora da analizzare' ),
+			'ready'       => array( 'Da rimuovere', 'Verrà rimosso' ),
+			'not_product' => array( 'Escluso', 'Non viene toccato: non è un prodotto' ),
+			'missing'     => array( 'Escluso', 'Non viene toccato: ID non presente sul sito' ),
+			'trashed'     => array( 'Nel cestino', 'Spostato nel cestino (si può ripristinare)' ),
+			'deleted'     => array( 'Eliminato', 'Eliminato definitivamente' ),
+			'error'       => array( 'Errore', 'Non toccato per un errore (vedi note)' ),
+		);
+		$visib = array(
+			'publish' => array( 'Pubblicato', 'Sì' ),
+			'draft'   => array( 'Bozza', 'No' ),
+			'pending' => array( 'In attesa di revisione', 'No' ),
+			'private' => array( 'Privato', 'No' ),
+			'future'  => array( 'Programmato', 'No' ),
+			'trash'   => array( 'Nel cestino', 'No' ),
+		);
 
 		$names = array();
 		$tname = function ( int $id, string $tax ) use ( &$names ) {
@@ -553,7 +571,8 @@ class LU3G_RP_Jobs {
 			return $names[ $tax . $id ];
 		};
 
-		$last = 0;
+		$turls = array();
+		$last  = 0;
 		do {
 			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 			$rows = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$items} WHERE job_id = %d AND id > %d ORDER BY id LIMIT 1000", $job_id, $last ), ARRAY_A );
@@ -565,30 +584,63 @@ class LU3G_RP_Jobs {
 					}
 				} elseif ( 'images' === $kind ) {
 					foreach ( (array) json_decode( (string) $r['images_deleted'], true ) as $aid => $file ) {
-						fputcsv( $out, array( $r['product_id'], $aid, $file ), ',', '"', '\\' );
+						fputcsv( $out, array( $r['product_id'], $aid, $file ), $sep, '"', '\\' );
 					}
 				} else {
+					$st      = (string) $r['status'];
+					$e       = $esito[ $st ] ?? array( $st, '' );
+					$v       = $visib[ (string) $r['post_status'] ] ?? array( (string) $r['post_status'], '' );
+					$touched = in_array( $st, array( 'ready', 'trashed', 'deleted', 'error' ), true );
+					$code    = (int) $r['redirect_code'];
+					$after   = '';
+					if ( $touched && '' !== $r['path'] ) {
+						if ( 301 === $code ) {
+							$after = '301: rimanda a una pagina sostitutiva';
+							foreach ( array( array( 'collezione', (int) $r['collection_id'], (string) $s['collection_tax'] ), array( 'brand', (int) $r['brand_id'], (string) $s['brand_tax'] ), array( 'categoria', (int) $r['category_id'], 'product_cat' ) ) as $t ) {
+								if ( $t[1] && '' !== $t[2] ) {
+									$k = $t[2] . ':' . $t[1];
+									if ( ! isset( $turls[ $k ] ) ) {
+										$turls[ $k ] = self::term_url( $t[1], $t[2] );
+									}
+									if ( $turls[ $k ] === $r['redirect_to'] ) {
+										$after = '301: rimanda alla ' . ( 'brand' === $t[0] ? 'pagina del brand' : $t[0] ) . ' ' . $tname( $t[1], $t[2] );
+										break;
+									}
+								}
+							}
+						} elseif ( 410 === $code ) {
+							$after = 'publish' === $r['post_status'] ? '410: pagina rimossa, Google la toglie dai risultati' : '410: pagina rimossa (oggi non è visibile)';
+						} else {
+							$after = 'Nessun redirect: pagina non trovata (404)';
+						}
+					}
+					$imgs = array_filter( explode( ',', (string) $r['image_ids'] ) );
+					$note = (string) $r['message'];
+					if ( 'not_product' === $st && 'product_variation' === $r['product_type'] ) {
+						$note = 'È una variante di un altro prodotto';
+					}
 					fputcsv(
 						$out,
 						array(
 							$r['product_id'],
 							$r['row_num'],
-							$r['status'],
-							$r['post_status'],
-							$r['product_type'],
+							$e[0],
+							$e[1],
+							$v[0],
+							$v[1],
 							html_entity_decode( (string) $r['title'], ENT_QUOTES ),
 							$r['sku'],
-							$r['path'] ? home_url( '/' . $r['path'] . '/' ) : '',
+							$touched && $r['path'] ? home_url( '/' . $r['path'] . '/' ) : '',
+							$after,
+							301 === $code ? $r['redirect_to'] : '',
 							$tname( (int) $r['brand_id'], (string) $s['brand_tax'] ),
 							$tname( (int) $r['collection_id'], (string) $s['collection_tax'] ),
 							$tname( (int) $r['category_id'], 'product_cat' ),
-							$r['image_ids'],
-							$r['redirect_code'] ? $r['redirect_code'] : '',
-							$r['redirect_to'],
-							$r['redirect_ref'],
-							$r['message'],
+							$touched ? count( $imgs ) : '',
+							implode( ', ', $imgs ),
+							$note,
 						),
-						',',
+						$sep,
 						'"',
 						'\\'
 					);

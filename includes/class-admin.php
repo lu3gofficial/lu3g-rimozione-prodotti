@@ -339,6 +339,7 @@ class LU3G_RP_Admin {
 		if ( function_exists( 'set_time_limit' ) ) {
 			@set_time_limit( 120 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors
 		}
+		wp_raise_memory_limit( 'admin' );
 		$res = LU3G_RP_Crawl::step(
 			$job,
 			LU3G_RP_Shared::host( sanitize_text_field( wp_unslash( (string) ( $_POST['site'] ?? '' ) ) ) ),

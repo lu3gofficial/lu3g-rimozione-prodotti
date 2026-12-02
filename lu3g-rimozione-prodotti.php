@@ -3,7 +3,7 @@
  * Plugin Name: LU3G Rimozione Prodotti
  * Plugin URI:  https://github.com/lu3gofficial/lu3g-rimozione-prodotti
  * Description: Rimozione massiva di prodotti WooCommerce da un elenco di ID (CSV o XLSX), con anteprima, export di sicurezza, cestino o eliminazione definitiva a blocchi, redirect 301/410 (Rank Math o interni) ed eliminazione delle immagini non più usate, anche su S3 tramite il plugin di offload, con verifica sugli altri siti che condividono il bucket.
- * Version:     0.8.0
+ * Version:     0.8.1
  * Author:      LU3G Agenzia Web
  * Author URI:  https://lu3g.it
  * License:     GPL-2.0-or-later
@@ -16,7 +16,7 @@
 
 defined( 'ABSPATH' ) || exit;
 
-define( 'LU3G_RP_VERSION', '0.8.0' );
+define( 'LU3G_RP_VERSION', '0.8.1' );
 define( 'LU3G_RP_FILE', __FILE__ );
 define( 'LU3G_RP_PATH', plugin_dir_path( __FILE__ ) ); // nome standard dei plugin LU3G
 define( 'LU3G_RP_URL', plugin_dir_url( __FILE__ ) );

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.1
+- Corretto l'errore all'avvio del controllo sugli altri siti con lavori grandi (migliaia di prodotti, decine di migliaia di immagini): il server andava in errore e il pannello mostrava "Unexpected token '<' … is not valid JSON". L'elenco delle immagini da cercare ora si prepara a blocchi nei primi passi, con l'avanzamento a video, e usa molta meno memoria.
+- Se il server risponde con un errore invece che con una risposta valida, il pannello lo dice in italiano con il codice; dopo l'avvio si può riprendere.
+
 ## 0.8.0
 - Passo 2, nuova scelta "Destinazioni da un file": si carica un CSV o XLSX con l'indirizzo del prodotto nella colonna A e la destinazione nella colonna B (per esempio il file del consulente SEO). Ogni prodotto nel file avrà un 301 verso la sua destinazione, quelli assenti 410 (o la destinazione di riserva).
 - Controlli mostrati dopo il salvataggio: prodotti non presenti nel file, righe non valide, righe che non corrispondono al lavoro, destinazioni che sono a loro volta prodotti rimossi (per quelle 410, per evitare catene verso pagine che spariscono) e destinazioni che sono brand o collezioni che resteranno senza prodotti.

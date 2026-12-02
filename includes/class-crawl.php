@@ -83,22 +83,8 @@ class LU3G_RP_Crawl {
 
 	/** Prepara il controllo: indice delle immagini del lavoro e prime pagine da leggere. @return array|WP_Error */
 	private static function init_state( array $job, string $site, string $mode ) {
-		$keys  = array();
-		$names = array();
-		$all   = array();
-		foreach ( array_keys( LU3G_RP_Shared::job_images( (int) $job['id'] ) ) as $aid ) {
-			$url = (string) wp_get_attachment_url( $aid );
-			if ( '' === $url ) {
-				$url = (string) get_post_meta( $aid, '_wp_attached_file', true );
-			}
-			$all[] = (int) $aid;
-			if ( '' === $url ) {
-				continue;
-			}
-			$k                     = LU3G_RP_Shared::key( $url );
-			$keys[ $k ][]          = (int) $aid;
-			$names[ LU3G_RP_Shared::name( $k ) ][] = (int) $aid;
-		}
+		// l'indice delle immagini si prepara a blocchi nei passi successivi (con migliaia di prodotti sono decine di migliaia)
+		$all = array_map( 'intval', array_keys( LU3G_RP_Shared::job_images( (int) $job['id'] ) ) );
 		if ( ! $all ) {
 			return new WP_Error( 'lu3g_rp_crawl', 'Il lavoro non ha immagini da controllare.' );
 		}
@@ -113,7 +99,7 @@ class LU3G_RP_Crawl {
 					$last = 'indirizzo non pubblico';
 					continue;
 				}
-				$res = wp_safe_remote_get( $try, array( 'timeout' => 20, 'redirection' => 3, 'user-agent' => self::USER_AGENT ) );
+				$res = wp_safe_remote_get( $try, array( 'timeout' => 12, 'redirection' => 3, 'user-agent' => self::USER_AGENT ) );
 				if ( is_wp_error( $res ) ) {
 					$last = $res->get_error_message();
 					continue;
@@ -135,9 +121,10 @@ class LU3G_RP_Crawl {
 
 		$state = array(
 			'base'   => $base,
-			'keys'   => $keys,
-			'names'  => $names,
+			'keys'   => array(),
+			'names'  => array(),
 			'all'    => $all,
+			'idx'    => 0, // immagini già messe nell'indice
 			'queue'  => array(),
 			'seen'   => array(),
 			'pos'    => 0,
@@ -156,6 +143,31 @@ class LU3G_RP_Crawl {
 		}
 		self::enqueue( $state, $base, 'page', $site );
 		return $state;
+	}
+
+	/** Aggiunge all'indice un blocco di immagini del lavoro (indirizzo e nome del file). */
+	private static function index_chunk( array &$state, int $size = 500 ): void {
+		$chunk = array_slice( $state['all'], (int) $state['idx'], $size );
+		if ( ! $chunk ) {
+			return;
+		}
+		_prime_post_caches( $chunk, false, true );
+		foreach ( $chunk as $aid ) {
+			$url = (string) wp_get_attachment_url( $aid );
+			if ( '' === $url ) {
+				$url = (string) get_post_meta( $aid, '_wp_attached_file', true );
+			}
+			if ( '' === $url ) {
+				continue;
+			}
+			$k                                     = LU3G_RP_Shared::key( $url );
+			$state['keys'][ $k ][]                 = (int) $aid;
+			$state['names'][ LU3G_RP_Shared::name( $k ) ][] = (int) $aid;
+		}
+		$state['idx'] = (int) $state['idx'] + count( $chunk );
+		if ( function_exists( 'wp_cache_supports' ) && wp_cache_supports( 'flush_runtime' ) ) {
+			wp_cache_flush_runtime(); // solo la memoria di questa richiesta, non la cache persistente
+		}
 	}
 
 	/** Indirizzo dell'API pubblica (rest_route funziona anche senza permalink). */
@@ -440,6 +452,22 @@ class LU3G_RP_Crawl {
 		set_transient( $lock, 1, 60 );
 
 		$t0 = microtime( true );
+		if ( ! isset( $state['idx'] ) ) {
+			$state['idx'] = count( $state['all'] ); // controllo iniziato con la versione precedente: indice già pronto
+		}
+		while ( $state['idx'] < count( $state['all'] ) && microtime( true ) - $t0 < self::BUDGET ) {
+			self::index_chunk( $state );
+		}
+		if ( $state['idx'] < count( $state['all'] ) ) {
+			delete_transient( $lock );
+			$state['updated'] = time();
+			update_option( $opt, $state, false );
+			return array(
+				'next'  => 'step',
+				'pct'   => 1,
+				'label' => sprintf( 'Preparo l\'elenco delle immagini da cercare: %1$s di %2$s…', number_format_i18n( $state['idx'] ), number_format_i18n( count( $state['all'] ) ) ),
+			);
+		}
 		while ( microtime( true ) - $t0 < self::BUDGET ) {
 			if ( $state['pos'] >= count( $state['queue'] ) ) {
 				// nessuna pagina dalle sitemap: si riparte dalla home seguendo i link

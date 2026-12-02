@@ -280,7 +280,9 @@
 				body.append( 'op', op );
 				body.append( 'mode', btn.getAttribute( 'data-mode' ) || 'rapido' );
 				fetch( LU3G_RP.ajax, { method: 'POST', credentials: 'same-origin', body: body } ).then( function ( r ) {
-					return r.json();
+					return r.json().catch( function () {
+						throw new Error( 'Il server ha dato un errore (codice ' + r.status + ') invece di una risposta valida.' );
+					} );
 				} ).then( function ( res ) {
 					if ( res && ! res.success && res.data && res.data.busy && waits < 20 ) {
 						// il passo precedente (es. dopo un timeout) gira ancora sul server: si aspetta e si continua

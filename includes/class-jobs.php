@@ -17,7 +17,7 @@ class LU3G_RP_Jobs {
 		return array(
 			'brand_tax'      => taxonomy_exists( 'pwb-brand' ) ? 'pwb-brand' : ( taxonomy_exists( 'product_brand' ) ? 'product_brand' : '' ),
 			'collection_tax' => taxonomy_exists( 'pa_collezione' ) ? 'pa_collezione' : '',
-			'redirect_mode'  => 'list',   // gone: tutti 410 · list: 301 solo per gli indirizzi elencati · all: 301 ovunque possibile
+			'redirect_mode'  => 'list',   // gone: tutti 410 · list: 301 solo per gli indirizzi elencati · all: 301 ovunque possibile · file: destinazioni da un file
 			'keep_urls'      => '',
 			'fallback'       => '',       // vuoto = 410; altrimenti indirizzo per i 301 senza pagina vicina
 			'store'          => LU3G_RP_Redirects::rank_math_available() ? 'rankmath' : 'plugin',
@@ -88,6 +88,7 @@ class LU3G_RP_Jobs {
 		$wpdb->delete( LU3G_RP_DB::items(), array( 'job_id' => $id ), array( '%d' ) );
 		$wpdb->delete( LU3G_RP_DB::shared(), array( 'job_id' => $id ), array( '%d' ) );
 		LU3G_RP_Crawl::forget( $id );
+		delete_option( self::map_option( $id ) );
 		$wpdb->delete( LU3G_RP_DB::jobs(), array( 'id' => $id ), array( '%d' ) );
 	}
 
@@ -249,6 +250,54 @@ class LU3G_RP_Jobs {
 	 * Calcola il redirect di ogni prodotto secondo le impostazioni del lavoro e prepara il riepilogo
 	 * (brand e collezioni che restano senza prodotti). Si può ripetere quando cambiano le impostazioni.
 	 */
+	/** Opzione con le destinazioni caricate da file (vecchio percorso → nuovo indirizzo). */
+	public static function map_option( int $job_id ): string {
+		return 'lu3g_rp_map_' . $job_id;
+	}
+
+	/**
+	 * Legge le righe di un file di redirect: colonna A indirizzo del prodotto, colonna B destinazione.
+	 * @return array{rows:int, saved:int, bad:int, bad_sample:array}
+	 */
+	public static function import_map( int $job_id, array $rows, string $file_name ): array {
+		$map  = array();
+		$bad  = array();
+		$n    = 0;
+		foreach ( $rows as $i => $r ) {
+			$from = trim( (string) ( $r[0] ?? '' ) );
+			$to   = trim( (string) ( $r[1] ?? '' ) );
+			if ( '' === $from && '' === $to ) {
+				continue;
+			}
+			// intestazione (prima riga senza indirizzi)
+			if ( 0 === $i && ! preg_match( '#^(https?://|/)#i', $from ) ) {
+				continue;
+			}
+			++$n;
+			$path = strtolower( LU3G_RP_Redirects::path( $from ) );
+			if ( '' !== $to && 0 === strpos( $to, '/' ) ) {
+				$to = home_url( $to );
+			}
+			if ( '' === $path || ! preg_match( '#^https?://#i', $to ) || ! wp_http_validate_url( $to ) && ! preg_match( '#^https?://[^/\s]+#i', $to ) ) {
+				if ( count( $bad ) < 5 ) {
+					$bad[] = 'riga ' . ( $i + 1 ) . ': ' . $from . ( '' !== $to ? ' → ' . $to : ' (destinazione vuota)' );
+				}
+				continue;
+			}
+			$map[ $path ] = esc_url_raw( $to );
+		}
+		update_option( self::map_option( $job_id ), $map, false );
+		$job                  = self::get( $job_id );
+		$summary              = $job['summary'];
+		$summary['map_file']  = $file_name;
+		$summary['map_rows']  = $n;
+		$summary['map_saved'] = count( $map );
+		$summary['map_bad']   = $n - count( $map );
+		$summary['map_bad_sample'] = $bad;
+		self::update( $job_id, array( 'summary' => $summary ) );
+		return array( 'rows' => $n, 'saved' => count( $map ), 'bad' => $n - count( $map ), 'bad_sample' => $bad );
+	}
+
 	public static function compute_redirects( int $job_id ): void {
 		global $wpdb;
 		$job   = self::get( $job_id );
@@ -281,6 +330,18 @@ class LU3G_RP_Jobs {
 			return $urls[ $key ];
 		};
 
+		// destinazioni da file: si controlla che non rimandino a un prodotto che viene rimosso
+		$file    = 'file' === $s['redirect_mode'];
+		$map     = $file ? (array) get_option( self::map_option( $job_id ), array() ) : array();
+		$removed = array();
+		if ( $file ) {
+			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			foreach ( (array) $wpdb->get_col( $wpdb->prepare( "SELECT LOWER(path) FROM {$items} WHERE job_id = %d AND status IN ('ready','trashed','deleted') AND path <> ''", $job_id ) ) as $p ) {
+				$removed[ $p ] = true;
+			}
+		}
+		$mstat = array( 'matched' => 0, 'missing' => 0, 'missing_sample' => array(), 'chain' => 0, 'chain_sample' => array(), 'targets' => array() );
+
 		$last = 0;
 		do {
 			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
@@ -290,7 +351,31 @@ class LU3G_RP_Jobs {
 				$use   = 'all' === $s['redirect_mode'] || ( 'list' === $s['redirect_mode'] && isset( $keep[ strtolower( $r['path'] ) ] ) );
 				$code  = 410;
 				$to    = '';
-				if ( $use ) {
+				if ( $file ) {
+					$k = strtolower( (string) $r['path'] );
+					if ( isset( $map[ $k ] ) ) {
+						$to = $map[ $k ];
+						if ( isset( $removed[ strtolower( LU3G_RP_Redirects::path( $to ) ) ] ) ) {
+							++$mstat['chain'];
+							if ( count( $mstat['chain_sample'] ) < 5 ) {
+								$mstat['chain_sample'][] = '/' . $r['path'] . '/ → ' . $to;
+							}
+							$to = ''; // rimanderebbe a un prodotto rimosso: 410
+						} else {
+							++$mstat['matched'];
+							$mstat['targets'][ $to ] = ( $mstat['targets'][ $to ] ?? 0 ) + 1;
+						}
+					} else {
+						++$mstat['missing'];
+						if ( count( $mstat['missing_sample'] ) < 5 ) {
+							$mstat['missing_sample'][] = home_url( '/' . $r['path'] . '/' );
+						}
+					}
+					if ( '' === $to && '' !== trim( (string) $s['fallback'] ) ) {
+						$to = esc_url_raw( trim( (string) $s['fallback'] ) );
+					}
+					$code = '' === $to ? 410 : 301;
+				} elseif ( $use ) {
 					$to = $url( 'collection', (int) $r['collection_id'], (string) $s['collection_tax'] );
 					if ( '' === $to ) {
 						$to = $url( 'brand', (int) $r['brand_id'], (string) $s['brand_tax'] );
@@ -343,6 +428,31 @@ class LU3G_RP_Jobs {
 				return $b['removed'] <=> $a['removed'];
 			} );
 			$summary['empty'][ $kind ] = $list;
+		}
+		if ( $file ) {
+			// destinazioni che resteranno senza prodotti (brand o collezioni svuotati da questo lavoro)
+			$empty_urls = array();
+			foreach ( $summary['empty'] as $list ) {
+				foreach ( $list as $e ) {
+					$empty_urls[ untrailingslashit( strtolower( $e['url'] ) ) ] = $e['name'];
+				}
+			}
+			$to_empty = array();
+			foreach ( $mstat['targets'] as $t => $n ) {
+				$k = untrailingslashit( strtolower( $t ) );
+				if ( isset( $empty_urls[ $k ] ) ) {
+					$to_empty[] = array( 'name' => $empty_urls[ $k ], 'url' => $t, 'n' => $n );
+				}
+			}
+			usort( $to_empty, function ( $a, $b ) {
+				return $b['n'] <=> $a['n'];
+			} );
+			unset( $mstat['targets'] );
+			$mstat['unused']   = max( 0, count( $map ) - $mstat['matched'] - $mstat['chain'] );
+			$mstat['to_empty'] = $to_empty;
+			$summary['map']    = $mstat;
+		} else {
+			unset( $summary['map'] );
 		}
 		$summary['images'] = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$items} WHERE job_id = %d AND status = 'ready' AND image_ids <> ''", $job_id ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 		self::update( $job_id, array( 'summary' => $summary ) );
@@ -595,7 +705,7 @@ class LU3G_RP_Jobs {
 					$after   = '';
 					if ( $touched && '' !== $r['path'] ) {
 						if ( 301 === $code ) {
-							$after = '301: rimanda a una pagina sostitutiva';
+							$after = 'file' === $s['redirect_mode'] ? '301: rimanda alla pagina indicata nel file' : '301: rimanda a una pagina sostitutiva';
 							foreach ( array( array( 'collezione', (int) $r['collection_id'], (string) $s['collection_tax'] ), array( 'brand', (int) $r['brand_id'], (string) $s['brand_tax'] ), array( 'categoria', (int) $r['category_id'], 'product_cat' ) ) as $t ) {
 								if ( $t[1] && '' !== $t[2] ) {
 									$k = $t[2] . ':' . $t[1];

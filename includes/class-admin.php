@@ -142,7 +142,22 @@ class LU3G_RP_Admin {
 		}
 		$p = wp_unslash( $_POST ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
 		$s = $job['settings'];
-		$s['redirect_mode']  = in_array( $p['redirect_mode'] ?? '', array( 'gone', 'list', 'all' ), true ) ? $p['redirect_mode'] : 'list';
+		$s['redirect_mode']  = in_array( $p['redirect_mode'] ?? '', array( 'gone', 'list', 'all', 'file' ), true ) ? $p['redirect_mode'] : 'list';
+		if ( 'file' === $s['redirect_mode'] ) {
+			$f = self::uploaded( 'redirect_file' );
+			if ( $f ) {
+				$rows = LU3G_RP_Reader::rows( $f['tmp_name'], $f['name'] );
+				if ( is_wp_error( $rows ) ) {
+					self::fail( $rows->get_error_message(), array( 'job' => $id, 'step' => 2 ) );
+				}
+				$res = LU3G_RP_Jobs::import_map( $id, (array) $rows, $f['name'] );
+				if ( ! $res['saved'] ) {
+					self::fail( 'Nel file non ho trovato righe valide: serve l\'indirizzo del prodotto nella colonna A e la destinazione (indirizzo completo) nella colonna B.', array( 'job' => $id, 'step' => 2 ) );
+				}
+			} elseif ( ! get_option( LU3G_RP_Jobs::map_option( $id ) ) ) {
+				self::fail( 'Hai scelto le destinazioni da un file: carica il file (colonna A indirizzo del prodotto, colonna B destinazione).', array( 'job' => $id, 'step' => 2 ) );
+			}
+		}
 		$s['keep_urls']      = sanitize_textarea_field( (string) ( $p['keep_urls'] ?? '' ) );
 		$s['fallback']       = esc_url_raw( trim( (string) ( $p['fallback'] ?? '' ) ) );
 		$s['store']          = in_array( $p['store'] ?? '', array( 'rankmath', 'plugin', 'none' ), true ) ? $p['store'] : 'plugin';
@@ -713,7 +728,7 @@ class LU3G_RP_Admin {
 		?>
 		<section class="lu3g-card lu3g-step">
 			<?php self::step_head( 2, 'Scegli cosa succede agli indirizzi', 'Per i prodotti eliminati Google consiglia il 410: la pagina esce dall\'indice. Per quelli che hanno ancora visite o link esterni conviene un 301 alla pagina più vicina.' ); ?>
-			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" enctype="multipart/form-data">
 				<?php wp_nonce_field( 'lu3g_rp_settings' ); ?>
 				<input type="hidden" name="action" value="lu3g_rp_settings">
 				<input type="hidden" name="job" value="<?php echo esc_attr( (string) $id ); ?>">
@@ -726,7 +741,13 @@ class LU3G_RP_Admin {
 							self::opt( 'redirect_mode', 'list', $s['redirect_mode'], '301 solo per gli indirizzi con traffico', '410 per tutti gli altri. Consigliato.' );
 							self::opt( 'redirect_mode', 'all', $s['redirect_mode'], '301 per tutti', 'Verso collezione, brand o categoria.' );
 							self::opt( 'redirect_mode', 'gone', $s['redirect_mode'], '410 per tutti', 'Nessun redirect.' );
+							self::opt( 'redirect_mode', 'file', $s['redirect_mode'], 'Destinazioni da un file', 'Per esempio il file del consulente SEO.' );
 							?>
+						</div>
+						<div class="lu3g-field" data-show-if="redirect_mode=file">
+							<label for="redirect_file">File dei redirect (.csv o .xlsx)</label>
+							<input type="file" id="redirect_file" name="redirect_file" accept=".csv,.xlsx">
+							<span class="lu3g-help">Colonna A: indirizzo del prodotto (es. https://sito.it/prodotto/nome/). Colonna B: dove rimandarlo (indirizzo completo). Ogni prodotto nel file avrà un 301 verso la sua destinazione; quelli non nel file avranno 410 (o la destinazione di riserva, se l'hai indicata).<?php echo ! empty( $sum['map_file'] ) ? ' File caricato: <b>' . esc_html( $sum['map_file'] ) . '</b>. Caricane un altro solo per sostituirlo.' : ''; ?></span>
 						</div>
 						<div class="lu3g-field">
 							<label for="keep_urls">Indirizzi con traffico o link esterni</label>
@@ -754,6 +775,33 @@ class LU3G_RP_Admin {
 								<div><strong><?php echo esc_html( number_format_i18n( (int) ( $sum['codes']['301'] ?? 0 ) ) ); ?></strong><span>Redirect 301</span></div>
 								<div><strong><?php echo esc_html( number_format_i18n( (int) ( $sum['codes']['410'] ?? 0 ) ) ); ?></strong><span>Codice 410</span></div>
 							</div>
+							<?php if ( 'file' === $s['redirect_mode'] && ! empty( $sum['map'] ) ) : ?>
+								<?php $m = $sum['map']; ?>
+								<ul class="lu3g-verify lu3g-verify--compact">
+									<?php
+									self::check_item( sprintf( '%1$s prodotti con destinazione dal file (%2$s righe lette)', number_format_i18n( (int) $m['matched'] ), number_format_i18n( (int) ( $sum['map_rows'] ?? 0 ) ) ), (int) $m['matched'] > 0 );
+									if ( (int) $m['missing'] ) {
+										self::check_item( sprintf( '%s prodotti non sono nel file: avranno 410%s', number_format_i18n( (int) $m['missing'] ), '' !== trim( (string) $s['fallback'] ) ? ' o la destinazione di riserva' : '' ), false, implode( ' · ', $m['missing_sample'] ) );
+									}
+									if ( (int) $m['chain'] ) {
+										self::check_item( sprintf( '%s destinazioni sono prodotti che vengono rimossi anche loro: per quelli metto 410', number_format_i18n( (int) $m['chain'] ) ), false, implode( ' · ', $m['chain_sample'] ) );
+									}
+									if ( ! empty( $sum['map_bad'] ) ) {
+										self::check_item( sprintf( '%s righe del file non valide (manca l\'indirizzo o la destinazione)', number_format_i18n( (int) $sum['map_bad'] ) ), false, implode( ' · ', (array) ( $sum['map_bad_sample'] ?? array() ) ) );
+									}
+									if ( (int) ( $m['unused'] ?? 0 ) ) {
+										self::check_item( sprintf( '%s righe del file non corrispondono a prodotti di questo lavoro (ignorate)', number_format_i18n( (int) $m['unused'] ) ), true );
+									}
+									if ( ! empty( $m['to_empty'] ) ) {
+										$names = array();
+										foreach ( array_slice( $m['to_empty'], 0, 6 ) as $t ) {
+											$names[] = $t['name'] . ' (' . number_format_i18n( $t['n'] ) . ')';
+										}
+										self::check_item( sprintf( '%s destinazioni sono pagine di brand o collezioni che resteranno senza prodotti', number_format_i18n( count( $m['to_empty'] ) ) ), false, implode( ' · ', $names ) . '. Controlla con il consulente SEO se vanno bene.' );
+									}
+									?>
+								</ul>
+							<?php endif; ?>
 							<?php if ( isset( $sum['keep_total'] ) ) : ?>
 								<p class="lu3g-help">Indirizzi con traffico trovati nell'elenco: <?php echo (int) $sum['keep_matched']; ?> su <?php echo (int) $sum['keep_total']; ?>.</p>
 							<?php endif; ?>

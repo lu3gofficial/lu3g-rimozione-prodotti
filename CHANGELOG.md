@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.0
+- Passo 2, nuova scelta "Destinazioni da un file": si carica un CSV o XLSX con l'indirizzo del prodotto nella colonna A e la destinazione nella colonna B (per esempio il file del consulente SEO). Ogni prodotto nel file avrà un 301 verso la sua destinazione, quelli assenti 410 (o la destinazione di riserva).
+- Controlli mostrati dopo il salvataggio: prodotti non presenti nel file, righe non valide, righe che non corrispondono al lavoro, destinazioni che sono a loro volta prodotti rimossi (per quelle 410, per evitare catene verso pagine che spariscono) e destinazioni che sono brand o collezioni che resteranno senza prodotti.
+
 ## 0.7.0
 - Elenco completo dei prodotti (CSV) più chiaro: colonne con nomi in italiano, esito in parole ("Da rimuovere", "Escluso", "Nel cestino", "Eliminato", "Errore") con cosa succede al prodotto, stato sul sito e "Visibile oggi", e per l'indirizzo cosa succederà ("301: rimanda alla categoria Tessuti", "410: pagina rimossa, Google la toglie dai risultati"). Le varianti sono indicate come tali; i prodotti esclusi non hanno indirizzo né immagini.
 - Separatore punto e virgola (Excel in italiano apre le colonne già divise) anche per l'elenco delle immagini eliminate; nomi file come "lavoro-7-elenco-prodotti-20261202-1121.csv". Il file dei redirect resta con la virgola.
